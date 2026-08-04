@@ -22,7 +22,9 @@ Nous is a Claude Code memory system with two tiers:
 - **Hot tier** — distilled memories in a compressed symbol grammar (`->`, `::`, `(+)`, `!`, ...) plus entity shortcodes (`$hub`, `$ac`, ...), cutting token cost 30-65%. Injected at session start (MEMORY.md index + always-loaded user.md + recent daily digests).
 - **Cold tier** — every past Claude Code session captured into a local SQLite FTS5 index, searchable by the recall ladder (BM25 + recency fusion, goal/resolution bookends, cited by session + date). Secrets are redacted at capture.
 
-Plus **self-building** (editable save-rules + agent-authored skills) and **self-maintaining** memory — both approval-gated with versioned rollback.
+Plus **self-building** (editable save-rules + agent-authored skills) and **self-maintaining** memory. Memory writes apply automatically — they're inert text, validated against caps/notation, and every write copies the previous version into `.backups/`. **Skills stay approval-gated**, because a skill steers behavior every time it loads. Both are versioned with rollback.
+
+Back up the whole store to a folder you choose — including a synced OneDrive/Dropbox path — with `/nous:backup`, manually or automatically at session end.
 
 Memories live at `~/.claude/projects/<project-hash>/memory/*.md`; the global profile + daily digests + session DB live at `~/.claude/nous/`. **Uninstalling the plugin leaves all your files in place.**
 
@@ -90,7 +92,8 @@ A copy of this cheatsheet is also written to `~/.claude/projects/<project-hash>/
 | `/nous:rules` | View/edit the save-rules that govern what gets remembered. |
 | `/nous:skills` | Author/evolve the agent's own procedural skills. |
 | `/nous:import` | Day-one backfill: index + summarize existing Claude Code history. |
-| `/nous:export` | Back up memories to JSON. |
+| `/nous:backup` | Back up the store to a folder you choose (local, OneDrive, drive) + set up automatic backups. |
+| `/nous:export` | Write a one-off JSON export to a path you give. |
 | `/nous:help` | This overview. |
 
 ---

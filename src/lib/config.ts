@@ -65,7 +65,19 @@ export interface NousConfig {
   review: {
     enabled: boolean;
     everyNTurns: number;   // interval for the memory-save review
-    approvalGate: boolean; // require user OK before the review writes memory
+    // Require user OK before the review writes MEMORY. Defaults OFF: a gate
+    // nobody acts on produces nothing — staged condenses sat unapplied while the
+    // memories they would fix kept overflowing their cap, and for a while the
+    // staged payload could not even be applied. Memory is safe to write
+    // directly: it is inert text, it still passes nous_save's cap/notation/
+    // security validation, and nous_save copies the previous version into
+    // .backups/ first, so every auto-applied write is reversible.
+    //
+    // NOTE this governs memory only. Skills keep their own gate
+    // (skills.approvalGate, default ON) because a skill steers behavior every
+    // time it loads, and Nous has no ownership model to stop the agent
+    // overwriting a skill the user wrote by hand.
+    approvalGate: boolean;
     // "background" = post-turn detached Haiku review that stages proposals;
     // "nudge" = legacy in-context prompt; "off" = disabled.
     mode: "background" | "nudge" | "off";
@@ -142,6 +154,18 @@ export interface NousConfig {
   rules: { enabled: boolean; approvalGate: boolean; maxBackups: number };
   // Agent-authored procedural skills.
   skills: { enabled: boolean; approvalGate: boolean; dir: string; maxBackups: number };
+  // Backup to a destination the user picks — a local folder, a synced OneDrive /
+  // Dropbox path, an external drive. The store lives under ~/.claude, which
+  // nothing backs up by default, so a reinstall or a lost machine takes months
+  // of accumulated memory with it.
+  backup: {
+    enabled: boolean;          // needs a dest to do anything
+    dest: string;              // supports ~, %VAR% and $VAR (e.g. "%OneDrive%/nous")
+    onSessionEnd: boolean;     // fire automatically from the SessionEnd hook
+    minIntervalHours: number;  // don't rewrite a synced folder every short session
+    keep: number;              // timestamped copies to retain; 0 = keep all
+    includeSessions: boolean;  // copy nous.db too — tens of MB and growing, so opt-in
+  };
   // DB retention/maintenance. Session-prune OFF by default (total-recall goal).
   retention: {
     vacuum: boolean;
@@ -194,7 +218,7 @@ export const DEFAULT_CONFIG: NousConfig = {
   review: {
     enabled: true,
     everyNTurns: 10,
-    approvalGate: true,
+    approvalGate: false, // memory auto-applies; skills stay gated
     mode: "background",
   },
   userMemory: {
@@ -239,6 +263,14 @@ export const DEFAULT_CONFIG: NousConfig = {
     approvalGate: true,
     dir: "~/.claude/skills",
     maxBackups: 20,
+  },
+  backup: {
+    enabled: false,
+    dest: "",
+    onSessionEnd: true,
+    minIntervalHours: 12,
+    keep: 14,
+    includeSessions: false,
   },
   retention: {
     vacuum: true,
@@ -329,6 +361,10 @@ export function loadConfig(configPath: string): NousConfig {
     skills: {
       ...DEFAULT_CONFIG.skills,
       ...(userConfig.skills ?? {}),
+    },
+    backup: {
+      ...DEFAULT_CONFIG.backup,
+      ...(userConfig.backup ?? {}),
     },
     retention: {
       ...DEFAULT_CONFIG.retention,

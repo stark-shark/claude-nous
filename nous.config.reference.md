@@ -188,3 +188,48 @@ The auto-apply scan only mutates the **current project** (the cwd the session wa
 - **Type:** number
 - **Default:** 1
 - **Description:** Extra attempts when the summarizer's reply doesn't parse as JSON, before falling back to the `[summarization failed]` placeholder. A single malformed response used to mark a session permanently failed.
+
+## Auto-apply and backup (v1.2.6)
+
+### review.approvalGate
+- **Type:** boolean
+- **Default:** false
+- **Description:** Require user confirmation before the background review writes **memory**. Defaults OFF: a gate nobody acts on produces nothing — staged condense proposals sat unapplied while the memories they would fix kept overflowing their cap, and for several versions the staged payload could not even be applied. Memory is safe to write directly: it is inert text, it still passes `nous_save`'s cap/notation/security validation, and `nous_save` copies the previous version into `.backups/` first, so every auto-applied write is reversible. **This governs memory only** — skills keep their own gate (`skills.approvalGate`, default ON), because a skill steers behavior every time it loads and Nous has no ownership model to stop the agent overwriting a skill you wrote by hand. Set to `true` to review every memory write.
+
+### backup.enabled
+- **Type:** boolean
+- **Default:** false
+- **Description:** Master switch for backups. Requires `backup.dest`; with no destination the backup is a no-op that reports the missing setting rather than guessing a location.
+
+### backup.dest
+- **Type:** string
+- **Default:** `""`
+- **Description:** Where backups are written. `~`, `%VAR%`, and `$VAR` are expanded, so prefer the portable form over a hardcoded absolute path — for example `"%OneDrive%/Backups/nous"` on Windows, or `"~/Dropbox/nous"`. A synced folder is the useful choice because the store otherwise lives only under `~/.claude`, which nothing backs up by default. Avoid a git working tree: memories can contain tokens and internal detail.
+
+### backup.onSessionEnd
+- **Type:** boolean
+- **Default:** true
+- **Description:** Run a backup from the SessionEnd hook, subject to `minIntervalHours`. Runs before summarization so a slow summarizer can't cost you the backup.
+
+### backup.minIntervalHours
+- **Type:** number
+- **Default:** 12 (0 = every session)
+- **Description:** Minimum time between automatic backups. Stops a short session from rewriting a synced folder and burning upload bandwidth.
+
+### backup.keep
+- **Type:** number
+- **Default:** 14 (0 = keep all)
+- **Description:** Timestamped backups to retain; the oldest beyond this are removed. Names are timestamp-sortable (`nous-YYYY-MM-DD_HHMMSS`), and pruning never fails a good backup — cleanup errors are swallowed.
+
+### backup.includeSessions
+- **Type:** boolean
+- **Default:** false
+- **Description:** Also copy `nous.db`, the cold-tier session index. Opt-in because it reaches tens of MB and grows every session, so putting it on a scheduled sync is a real bandwidth cost. Memories, the profile, the index, and `RULES.md` are always included regardless.
+
+### What a backup contains
+
+Each run writes `<dest>/nous-YYYY-MM-DD_HHMMSS/` with two layers, deliberately redundant so a restore never depends on the plugin still working:
+
+- `memories.json` — the portable export, restorable with `nous_import` (which never overwrites existing files, so restoring into a populated store is additive)
+- `files/<project-hash>/` — plain `.md` copies including `MEMORY.md` and `MEMORY_ARCHIVE.md`, readable with nothing but a text editor
+- `RULES.md`, plus `nous.db` when `includeSessions` is on

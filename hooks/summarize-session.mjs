@@ -24,6 +24,13 @@ const sessionId =
 // optional prune). Both cheap no-ops when nothing to do.
 if (transcript) runNous(["--index-file", transcript], undefined, cwd, 10000);
 runNous(["--retention"], undefined, cwd, 60000);
+
+// 1b. Interval-gated backup to the user's chosen destination. A silent no-op
+// unless backup.enabled, a dest is set, onSessionEnd is on, and
+// minIntervalHours has elapsed — so this doesn't rewrite a synced folder after
+// every short session. Runs BEFORE summarization, which is the slow part, so a
+// summarizer timeout can't cost you the backup.
+runNous(["--backup-if-due"], undefined, cwd, 120000);
 if (!sessionId || cfg.capture.summarize !== "auto") process.exit(0);
 
 // 2. Only summarize sessions with enough substance.

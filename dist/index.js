@@ -2231,8 +2231,8 @@ var require_resolve = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize2) {
-      if (normalize2 !== false)
+    function getFullPath(resolver, id = "", normalize3) {
+      if (normalize3 !== false)
         id = normalizeId(id);
       const p = resolver.parse(id);
       return _getFullPath(resolver, p);
@@ -3222,8 +3222,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path25) {
-      let input = path25;
+    function removeDotSegments(path26) {
+      let input = path26;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3422,8 +3422,8 @@ var require_schemes = __commonJS({
         wsComponent.secure = void 0;
       }
       if (wsComponent.resourceName) {
-        const [path25, query] = wsComponent.resourceName.split("?");
-        wsComponent.path = path25 && path25 !== "/" ? path25 : void 0;
+        const [path26, query] = wsComponent.resourceName.split("?");
+        wsComponent.path = path26 && path26 !== "/" ? path26 : void 0;
         wsComponent.query = query;
         wsComponent.resourceName = void 0;
       }
@@ -3572,7 +3572,7 @@ var require_fast_uri = __commonJS({
     "use strict";
     var { normalizeIPv6, removeDotSegments, recomposeAuthority, normalizeComponentEncoding, isIPv4, nonSimpleDomain } = require_utils();
     var { SCHEMES, getSchemeHandler } = require_schemes();
-    function normalize2(uri, options) {
+    function normalize3(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
         serialize(parse3(uri, options), options);
@@ -3808,7 +3808,7 @@ var require_fast_uri = __commonJS({
     }
     var fastUri = {
       SCHEMES,
-      normalize: normalize2,
+      normalize: normalize3,
       resolve: resolve2,
       resolveComponent,
       equal,
@@ -6785,12 +6785,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs26, exportName) {
+    function addFormats(ajv, list, fs27, exportName) {
       var _a2;
       var _b;
       (_a2 = (_b = ajv.opts.code).formats) !== null && _a2 !== void 0 ? _a2 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs26[f]);
+        ajv.addFormat(f, fs27[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7157,8 +7157,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path25, errorMaps, issueData } = params;
-  const fullPath = [...path25, ...issueData.path || []];
+  const { data, path: path26, errorMaps, issueData } = params;
+  const fullPath = [...path26, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7273,11 +7273,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path25, key) {
+  constructor(parent, value, path26, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path25;
+    this._path = path26;
     this._key = key;
   }
   get path() {
@@ -10921,10 +10921,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path25) {
-  if (!path25)
+function getElementAtPath(obj, path26) {
+  if (!path26)
     return obj;
-  return path25.reduce((acc, key) => acc?.[key], obj);
+  return path26.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11307,11 +11307,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path25, issues) {
+function prefixIssues(path26, issues) {
   return issues.map((iss) => {
     var _a2;
     (_a2 = iss).path ?? (_a2.path = []);
-    iss.path.unshift(path25);
+    iss.path.unshift(path26);
     return iss;
   });
 }
@@ -23220,9 +23220,9 @@ var StdioServerTransport = class {
 };
 
 // src/index.ts
-import * as fs25 from "node:fs";
-import * as path24 from "node:path";
-import * as os7 from "node:os";
+import * as fs26 from "node:fs";
+import * as path25 from "node:path";
+import * as os8 from "node:os";
 import { fileURLToPath } from "node:url";
 
 // src/lib/config.ts
@@ -23267,7 +23267,8 @@ var DEFAULT_CONFIG = {
   review: {
     enabled: true,
     everyNTurns: 10,
-    approvalGate: true,
+    approvalGate: false,
+    // memory auto-applies; skills stay gated
     mode: "background"
   },
   userMemory: {
@@ -23312,6 +23313,14 @@ var DEFAULT_CONFIG = {
     approvalGate: true,
     dir: "~/.claude/skills",
     maxBackups: 20
+  },
+  backup: {
+    enabled: false,
+    dest: "",
+    onSessionEnd: true,
+    minIntervalHours: 12,
+    keep: 14,
+    includeSessions: false
   },
   retention: {
     vacuum: true,
@@ -23392,6 +23401,10 @@ function loadConfig(configPath) {
     skills: {
       ...DEFAULT_CONFIG.skills,
       ...userConfig.skills ?? {}
+    },
+    backup: {
+      ...DEFAULT_CONFIG.backup,
+      ...userConfig.backup ?? {}
     },
     retention: {
       ...DEFAULT_CONFIG.retention,
@@ -26082,23 +26095,157 @@ ${lines.join("\n")}` };
   }
 }
 
-// src/tools/export.ts
+// src/lib/backup.ts
 import * as fs17 from "node:fs";
 import * as path16 from "node:path";
+import * as os5 from "node:os";
+var BACKUP_PREFIX = "nous-";
+function expandDest(dest) {
+  let d = (dest || "").trim();
+  if (!d) return "";
+  d = d.replace(/%([^%]+)%/g, (_, v) => process.env[v] ?? "");
+  d = d.replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (_, v) => process.env[v] ?? "");
+  if (d.startsWith("~")) d = path16.join(os5.homedir(), d.slice(1).replace(/^[\\/]/, ""));
+  return path16.normalize(d);
+}
+function stamp(now) {
+  const d = new Date(now);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function lastRunPath() {
+  return path16.join(stateDir(), "backup-last.json");
+}
+function lastBackupAt() {
+  try {
+    return JSON.parse(fs17.readFileSync(lastRunPath(), "utf8")).at ?? 0;
+  } catch {
+    return 0;
+  }
+}
+function recordRun(now) {
+  try {
+    fs17.mkdirSync(stateDir(), { recursive: true });
+    writeFileAtomic(lastRunPath(), JSON.stringify({ at: now }));
+  } catch {
+  }
+}
+function backupDue(config3, now = Date.now()) {
+  if (!config3.backup.enabled || !expandDest(config3.backup.dest)) return false;
+  const hours = config3.backup.minIntervalHours;
+  if (hours <= 0) return true;
+  return now - lastBackupAt() >= hours * 3600 * 1e3;
+}
+function copyMemoryFiles(src, dst) {
+  let files = 0;
+  let bytes = 0;
+  let entries;
+  try {
+    entries = fs17.readdirSync(src);
+  } catch {
+    return { files, bytes };
+  }
+  fs17.mkdirSync(dst, { recursive: true });
+  for (const f of entries) {
+    if (!f.endsWith(".md") && !f.endsWith(".json")) continue;
+    const from = path16.join(src, f);
+    try {
+      if (!fs17.statSync(from).isFile()) continue;
+      fs17.copyFileSync(from, path16.join(dst, f));
+      files++;
+      bytes += fs17.statSync(from).size;
+    } catch {
+    }
+  }
+  return { files, bytes };
+}
+function runBackup(memoryDirs, config3, opts) {
+  const now = opts.now ?? Date.now();
+  const dest = expandDest(opts.destOverride || config3.backup.dest);
+  const report = {
+    dest,
+    memories: 0,
+    files: 0,
+    bytes: 0,
+    includedSessions: false,
+    pruned: []
+  };
+  if (!dest) {
+    report.skipped = "no destination configured (set backup.dest or pass one)";
+    return report;
+  }
+  const root = path16.join(dest, BACKUP_PREFIX + stamp(now));
+  fs17.mkdirSync(root, { recursive: true });
+  try {
+    report.memories = opts.writeExport(path16.join(root, "memories.json"));
+  } catch (e) {
+    report.skipped = `export failed: ${e.message}`;
+    return report;
+  }
+  for (const { projectHash, memoryDir } of memoryDirs) {
+    const r = copyMemoryFiles(memoryDir, path16.join(root, "files", projectHash));
+    report.files += r.files;
+    report.bytes += r.bytes;
+  }
+  if (opts.rulesPath && fs17.existsSync(opts.rulesPath)) {
+    try {
+      fs17.copyFileSync(opts.rulesPath, path16.join(root, "RULES.md"));
+      report.files++;
+    } catch {
+    }
+  }
+  if (config3.backup.includeSessions && opts.dbPath && fs17.existsSync(opts.dbPath)) {
+    try {
+      fs17.copyFileSync(opts.dbPath, path16.join(root, "nous.db"));
+      report.bytes += fs17.statSync(opts.dbPath).size;
+      report.files++;
+      report.includedSessions = true;
+    } catch {
+    }
+  }
+  if (config3.backup.keep > 0) {
+    try {
+      const existing = fs17.readdirSync(dest, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.startsWith(BACKUP_PREFIX)).map((d) => d.name).sort();
+      const excess = existing.slice(0, Math.max(0, existing.length - config3.backup.keep));
+      for (const name of excess) {
+        fs17.rmSync(path16.join(dest, name), { recursive: true, force: true });
+        report.pruned.push(name);
+      }
+    } catch {
+    }
+  }
+  recordRun(now);
+  return report;
+}
+function formatBackup(r) {
+  if (r.skipped) return `Nous backup skipped: ${r.skipped}`;
+  const mb = (r.bytes / 1024 / 1024).toFixed(2);
+  const bits = [
+    `Nous backup -> ${r.dest}`,
+    `  memories.json: ${r.memories} memories`,
+    `  raw files: ${r.files} (${mb} MB)${r.includedSessions ? " incl. nous.db" : ""}`
+  ];
+  if (r.pruned.length) bits.push(`  pruned ${r.pruned.length} old backup(s)`);
+  return bits.join("\n");
+}
+
+// src/tools/export.ts
+import * as fs18 from "node:fs";
+import * as path17 from "node:path";
 function handleExport(input, memoryDirs, registryFile) {
   const dirs = input.project ? memoryDirs.filter((d) => d.projectHash === input.project) : memoryDirs;
   const allMemories = [];
   const allRegistry = {};
   for (const { memoryDir, projectHash } of dirs) {
-    if (!fs17.existsSync(memoryDir)) continue;
-    const registryPath = path16.join(memoryDir, registryFile);
+    if (!fs18.existsSync(memoryDir)) continue;
+    const registryPath = path17.join(memoryDir, registryFile);
     const registry2 = loadRegistry(registryPath);
     for (const [code, expansion] of registry2) {
       allRegistry[code] = expansion;
     }
-    for (const f of fs17.readdirSync(memoryDir)) {
+    for (const f of fs18.readdirSync(memoryDir)) {
       if (!f.endsWith(".md") || f === "MEMORY.md" || f === registryFile) continue;
-      const raw = fs17.readFileSync(path16.join(memoryDir, f), "utf-8");
+      const raw = fs18.readFileSync(path17.join(memoryDir, f), "utf-8");
       const header = parseHeader(raw);
       if (!header) continue;
       const body = stripHeader(raw);
@@ -26117,15 +26264,15 @@ function handleExport(input, memoryDirs, registryFile) {
     registry: allRegistry,
     memories: allMemories
   };
-  fs17.writeFileSync(input.outputPath, JSON.stringify(exportData, null, 2), "utf-8");
+  fs18.writeFileSync(input.outputPath, JSON.stringify(exportData, null, 2), "utf-8");
   return {
     text: `Exported ${allMemories.length} memories and ${Object.keys(allRegistry).length} registry entries to ${input.outputPath}`
   };
 }
 
 // src/tools/import.ts
-import * as fs18 from "node:fs";
-import * as path17 from "node:path";
+import * as fs19 from "node:fs";
+import * as path18 from "node:path";
 var SAFE_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
 function headerFromExport(h) {
   const type = typeof h.type === "string" ? normalizeType(h.type) : null;
@@ -26144,12 +26291,12 @@ function headerFromExport(h) {
   return header;
 }
 function handleImport(input, memoryDir, config3) {
-  if (!fs18.existsSync(input.file)) {
+  if (!fs19.existsSync(input.file)) {
     return { text: `File not found: ${input.file}`, isError: true };
   }
   let raw;
   try {
-    raw = fs18.readFileSync(input.file, "utf-8");
+    raw = fs19.readFileSync(input.file, "utf-8");
   } catch (err) {
     return { text: `Failed to read ${input.file}: ${err.message}`, isError: true };
   }
@@ -26169,7 +26316,7 @@ function handleImport(input, memoryDir, config3) {
   const blocked = [];
   const warnings = [];
   if (data.registry && Object.keys(data.registry).length > 0) {
-    const registryPath = path17.join(memoryDir, config3.registryFile);
+    const registryPath = path18.join(memoryDir, config3.registryFile);
     const registry2 = loadRegistry(registryPath);
     for (const [code, expansion] of Object.entries(data.registry)) {
       if (!registry2.has(code)) {
@@ -26184,11 +26331,11 @@ function handleImport(input, memoryDir, config3) {
     let cached2 = bodyCache.get(dir);
     if (cached2) return cached2;
     cached2 = /* @__PURE__ */ new Map();
-    if (fs18.existsSync(dir)) {
-      for (const f of fs18.readdirSync(dir)) {
+    if (fs19.existsSync(dir)) {
+      for (const f of fs19.readdirSync(dir)) {
         if (!f.endsWith(".md") || f === config3.indexFile || f === config3.registryFile || f === ARCHIVE_FILENAME) continue;
         try {
-          cached2.set(f, fs18.readFileSync(path17.join(dir, f), "utf-8"));
+          cached2.set(f, fs19.readFileSync(path18.join(dir, f), "utf-8"));
         } catch {
         }
       }
@@ -26209,9 +26356,9 @@ function handleImport(input, memoryDir, config3) {
     }
     const isUserFile = header.type === "usr" && mem.filename === config3.userMemory.filename;
     const targetDir = isUserFile && config3.userMemory.dir ? config3.userMemory.dir : memoryDir;
-    fs18.mkdirSync(targetDir, { recursive: true });
-    const filePath = path17.join(targetDir, mem.filename);
-    if (fs18.existsSync(filePath)) {
+    fs19.mkdirSync(targetDir, { recursive: true });
+    const filePath = path18.join(targetDir, mem.filename);
+    if (fs19.existsSync(filePath)) {
       skippedExisting.push(mem.filename);
       continue;
     }
@@ -26241,7 +26388,7 @@ ${mem.content}
     imported++;
     if (config3.maintainIndex && !isUserFile && header.state !== "archived") {
       upsertIndexEntry(
-        path17.join(targetDir, config3.indexFile),
+        path18.join(targetDir, config3.indexFile),
         mem.filename,
         header.name,
         header.description,
@@ -26271,8 +26418,8 @@ ${mem.content}
 }
 
 // src/lib/sessions.ts
-import * as fs19 from "node:fs";
-import * as path18 from "node:path";
+import * as fs20 from "node:fs";
+import * as path19 from "node:path";
 
 // src/lib/fts-query.ts
 var BOOL_OPS = /* @__PURE__ */ new Set(["AND", "OR", "NOT", "NEAR"]);
@@ -26493,7 +26640,7 @@ function searchSessionsBrute(projectsRoot, input) {
   const limit = input.limit ?? 20;
   const terms = input.query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = [];
-  if (!fs19.existsSync(projectsRoot) || terms.length === 0) {
+  if (!fs20.existsSync(projectsRoot) || terms.length === 0) {
     return {
       matches,
       text: terms.length === 0 ? "Empty query." : "No sessions found.",
@@ -26501,20 +26648,20 @@ function searchSessionsBrute(projectsRoot, input) {
       engine: "brute"
     };
   }
-  const projectDirs = fs19.readdirSync(projectsRoot).filter((n) => !input.project || n === input.project);
+  const projectDirs = fs20.readdirSync(projectsRoot).filter((n) => !input.project || n === input.project);
   outer: for (const project of projectDirs) {
-    const dir = path18.join(projectsRoot, project);
+    const dir = path19.join(projectsRoot, project);
     let files;
     try {
-      if (!fs19.statSync(dir).isDirectory()) continue;
-      files = fs19.readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+      if (!fs20.statSync(dir).isDirectory()) continue;
+      files = fs20.readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
     } catch {
       continue;
     }
     for (const file2 of files) {
       let raw;
       try {
-        raw = fs19.readFileSync(path18.join(dir, file2), "utf-8");
+        raw = fs20.readFileSync(path19.join(dir, file2), "utf-8");
       } catch {
         continue;
       }
@@ -26554,8 +26701,8 @@ function searchSessions(projectsRoot, input, db) {
 }
 
 // src/lib/curate.ts
-import * as fs20 from "node:fs";
-import * as path19 from "node:path";
+import * as fs21 from "node:fs";
+import * as path20 from "node:path";
 function ageDays(updated, now) {
   if (!updated) return null;
   const t = new Date(updated).getTime();
@@ -26575,13 +26722,13 @@ function runScan(memoryDirs, config3, now = Date.now()) {
   const archiveDays = staleDays + config3.scan.archiveAfterStaleDays;
   const seenBodies = /* @__PURE__ */ new Map();
   for (const { memoryDir } of memoryDirs) {
-    if (!fs20.existsSync(memoryDir)) continue;
-    for (const f of fs20.readdirSync(memoryDir)) {
+    if (!fs21.existsSync(memoryDir)) continue;
+    for (const f of fs21.readdirSync(memoryDir)) {
       if (!f.endsWith(".md") || f === "MEMORY.md" || f === "REGISTRY.md") continue;
-      const filePath = path19.join(memoryDir, f);
+      const filePath = path20.join(memoryDir, f);
       let content;
       try {
-        content = fs20.readFileSync(filePath, "utf-8");
+        content = fs21.readFileSync(filePath, "utf-8");
       } catch {
         continue;
       }
@@ -26595,7 +26742,7 @@ function runScan(memoryDirs, config3, now = Date.now()) {
       if (config3.indexArchiveAfterDays > 0 && header.type !== "usr" && f !== config3.userMemory.filename && current !== "archived" && age !== null && age > config3.indexArchiveAfterDays && access < config3.indexArchiveMinAccess) {
         try {
           if (archiveIndexEntry(
-            path19.join(memoryDir, config3.indexFile),
+            path20.join(memoryDir, config3.indexFile),
             f,
             `untouched > ${config3.indexArchiveAfterDays}d`,
             now
@@ -26637,7 +26784,7 @@ function runScan(memoryDirs, config3, now = Date.now()) {
           report.toArchived.push(header.name);
           try {
             archiveIndexEntry(
-              path19.join(memoryDir, config3.indexFile),
+              path20.join(memoryDir, config3.indexFile),
               f,
               `memory archived (stale > ${archiveDays}d)`,
               now
@@ -26671,50 +26818,50 @@ function formatReport(report) {
 }
 
 // src/lib/migrate.ts
-import * as fs21 from "node:fs";
-import * as path20 from "node:path";
-import * as os5 from "node:os";
-var LEGACY_DIR = path20.join(os5.homedir(), ".claude", "recall");
-var NOUS_DIR = path20.join(os5.homedir(), ".claude", "nous");
-var MARKER = path20.join(LEGACY_DIR, "MIGRATED.md");
+import * as fs22 from "node:fs";
+import * as path21 from "node:path";
+import * as os6 from "node:os";
+var LEGACY_DIR = path21.join(os6.homedir(), ".claude", "recall");
+var NOUS_DIR = path21.join(os6.homedir(), ".claude", "nous");
+var MARKER = path21.join(LEGACY_DIR, "MIGRATED.md");
 function copyDirRecursive(src, dest) {
-  if (!fs21.existsSync(src)) return;
-  fs21.mkdirSync(dest, { recursive: true });
-  for (const entry of fs21.readdirSync(src, { withFileTypes: true })) {
-    const s = path20.join(src, entry.name);
-    const d = path20.join(dest, entry.name);
+  if (!fs22.existsSync(src)) return;
+  fs22.mkdirSync(dest, { recursive: true });
+  for (const entry of fs22.readdirSync(src, { withFileTypes: true })) {
+    const s = path21.join(src, entry.name);
+    const d = path21.join(dest, entry.name);
     if (entry.isDirectory()) {
       copyDirRecursive(s, d);
     } else if (entry.isFile()) {
-      if (!fs21.existsSync(d)) fs21.copyFileSync(s, d);
+      if (!fs22.existsSync(d)) fs22.copyFileSync(s, d);
     }
   }
 }
 function migrateFromRecall(legacyDir = LEGACY_DIR, nousDir2 = NOUS_DIR, marker = MARKER) {
   const result = { ran: false, copied: [] };
   try {
-    if (fs21.existsSync(nousDir2)) return result;
-    if (!fs21.existsSync(legacyDir)) return result;
-    if (fs21.existsSync(marker)) return result;
-    fs21.mkdirSync(nousDir2, { recursive: true });
-    const legacyMem = path20.join(legacyDir, "memory");
-    if (fs21.existsSync(legacyMem)) {
-      copyDirRecursive(legacyMem, path20.join(nousDir2, "memory"));
+    if (fs22.existsSync(nousDir2)) return result;
+    if (!fs22.existsSync(legacyDir)) return result;
+    if (fs22.existsSync(marker)) return result;
+    fs22.mkdirSync(nousDir2, { recursive: true });
+    const legacyMem = path21.join(legacyDir, "memory");
+    if (fs22.existsSync(legacyMem)) {
+      copyDirRecursive(legacyMem, path21.join(nousDir2, "memory"));
       result.copied.push("memory/");
     }
-    const legacyState = path20.join(legacyDir, "state");
-    if (fs21.existsSync(legacyState)) {
-      copyDirRecursive(legacyState, path20.join(nousDir2, "state"));
+    const legacyState = path21.join(legacyDir, "state");
+    if (fs22.existsSync(legacyState)) {
+      copyDirRecursive(legacyState, path21.join(nousDir2, "state"));
       result.copied.push("state/");
     }
-    const legacyCfg = path20.join(legacyDir, "recall.config.jsonc");
-    const nousCfg = path20.join(nousDir2, "nous.config.jsonc");
-    if (fs21.existsSync(legacyCfg) && !fs21.existsSync(nousCfg)) {
-      fs21.copyFileSync(legacyCfg, nousCfg);
+    const legacyCfg = path21.join(legacyDir, "recall.config.jsonc");
+    const nousCfg = path21.join(nousDir2, "nous.config.jsonc");
+    if (fs22.existsSync(legacyCfg) && !fs22.existsSync(nousCfg)) {
+      fs22.copyFileSync(legacyCfg, nousCfg);
       result.copied.push("nous.config.jsonc");
     }
     try {
-      fs21.writeFileSync(
+      fs22.writeFileSync(
         marker,
         "# Migrated to Nous\n\nThis Recall data dir was copied to `~/.claude/nous` by Nous v1.0.0.\nThe copy is non-destructive \u2014 this dir is left intact. You may delete it once satisfied.\n",
         "utf8"
@@ -26728,8 +26875,8 @@ function migrateFromRecall(legacyDir = LEGACY_DIR, nousDir2 = NOUS_DIR, marker =
 }
 
 // src/lib/indexer.ts
-import * as fs22 from "node:fs";
-import * as path21 from "node:path";
+import * as fs23 from "node:fs";
+import * as path22 from "node:path";
 
 // src/lib/redact.ts
 import { createHash as createHash3 } from "node:crypto";
@@ -26811,14 +26958,14 @@ function inferSource(obj) {
 function indexFile(db, filePath, opts = {}) {
   let stat;
   try {
-    stat = fs22.statSync(filePath);
+    stat = fs23.statSync(filePath);
     if (!stat.isFile()) return null;
   } catch {
     return null;
   }
   if (!filePath.endsWith(".jsonl")) return null;
-  const sessionId = path21.basename(filePath, ".jsonl");
-  const project = path21.basename(path21.dirname(filePath));
+  const sessionId = path22.basename(filePath, ".jsonl");
+  const project = path22.basename(path22.dirname(filePath));
   const mtimeMs = Math.floor(stat.mtimeMs);
   const size = stat.size;
   try {
@@ -26843,19 +26990,19 @@ function indexFile(db, filePath, opts = {}) {
   }
   let slice;
   try {
-    const fd = fs22.openSync(filePath, "r");
+    const fd = fs23.openSync(filePath, "r");
     try {
       const len = size - startOffset;
       slice = Buffer.allocUnsafe(len);
       let read = 0;
       while (read < len) {
-        const n = fs22.readSync(fd, slice, read, len - read, startOffset + read);
+        const n = fs23.readSync(fd, slice, read, len - read, startOffset + read);
         if (n <= 0) break;
         read += n;
       }
       if (read < len) slice = slice.subarray(0, read);
     } finally {
-      fs22.closeSync(fd);
+      fs23.closeSync(fd);
     }
   } catch {
     return null;
@@ -26972,23 +27119,23 @@ function indexAll(db, projectsRoot, opts = {}) {
   };
   let projectDirs;
   try {
-    projectDirs = fs22.readdirSync(projectsRoot);
+    projectDirs = fs23.readdirSync(projectsRoot);
   } catch {
     return out;
   }
   const touchedSessions = /* @__PURE__ */ new Set();
   for (const proj of projectDirs) {
-    const dir = path21.join(projectsRoot, proj);
+    const dir = path22.join(projectsRoot, proj);
     let files;
     try {
-      if (!fs22.statSync(dir).isDirectory()) continue;
-      files = fs22.readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+      if (!fs23.statSync(dir).isDirectory()) continue;
+      files = fs23.readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
     } catch {
       continue;
     }
     for (const f of files) {
       out.filesScanned++;
-      const res = indexFile(db, path21.join(dir, f), opts);
+      const res = indexFile(db, path22.join(dir, f), opts);
       if (res) {
         out.filesIngested++;
         out.messages += res.inserted;
@@ -27002,29 +27149,29 @@ function indexAll(db, projectsRoot, opts = {}) {
 }
 
 // src/lib/daily.ts
-import * as fs23 from "node:fs";
-import * as path22 from "node:path";
-import * as os6 from "node:os";
+import * as fs24 from "node:fs";
+import * as path23 from "node:path";
+import * as os7 from "node:os";
 function daysDir(base) {
-  const memory = base ?? path22.join(os6.homedir(), ".claude", "nous", "memory");
-  return path22.join(memory, "days");
+  const memory = base ?? path23.join(os7.homedir(), ".claude", "nous", "memory");
+  return path23.join(memory, "days");
 }
 function appendDigest(date4, entry, base) {
   const dir = daysDir(base);
   try {
-    fs23.mkdirSync(dir, { recursive: true });
+    fs24.mkdirSync(dir, { recursive: true });
   } catch {
   }
-  const file2 = path22.join(dir, `${date4}.md`);
+  const file2 = path23.join(dir, `${date4}.md`);
   const shortId = entry.sessionId.slice(0, 8);
   try {
-    if (fs23.existsSync(file2) && fs23.readFileSync(file2, "utf8").includes(`<!--session:${entry.sessionId}-->`)) {
+    if (fs24.existsSync(file2) && fs24.readFileSync(file2, "utf8").includes(`<!--session:${entry.sessionId}-->`)) {
       return;
     }
   } catch {
   }
   const lines = [];
-  if (!fs23.existsSync(file2)) lines.push(`# ${date4}`, "");
+  if (!fs24.existsSync(file2)) lines.push(`# ${date4}`, "");
   lines.push(`## ${entry.project} \xB7 ${shortId} <!--session:${entry.sessionId}-->`);
   if (entry.summary) lines.push(entry.summary.trim());
   if (entry.decisions?.length) {
@@ -27037,7 +27184,7 @@ function appendDigest(date4, entry, base) {
   }
   lines.push("");
   try {
-    fs23.appendFileSync(file2, (fs23.existsSync(file2) ? "\n" : "") + lines.join("\n"), "utf8");
+    fs24.appendFileSync(file2, (fs24.existsSync(file2) ? "\n" : "") + lines.join("\n"), "utf8");
   } catch {
   }
 }
@@ -27053,10 +27200,10 @@ function injectDaily(cfg, base, now) {
   let used = 0;
   for (let i = 0; i < days; i++) {
     const d = new Date(ref.getTime() - i * 864e5);
-    const file2 = path22.join(dir, `${ymd(d)}.md`);
+    const file2 = path23.join(dir, `${ymd(d)}.md`);
     let body;
     try {
-      body = fs23.readFileSync(file2, "utf8").trim();
+      body = fs24.readFileSync(file2, "utf8").trim();
     } catch {
       continue;
     }
@@ -27525,16 +27672,16 @@ function preturnRecall(db, config3, prompt, excludeSession = "") {
 }
 
 // src/lib/maintain.ts
-import * as fs24 from "node:fs";
-import * as path23 from "node:path";
+import * as fs25 from "node:fs";
+import * as path24 from "node:path";
 function scanCapPressure(memoryDirs, config3, opts = {}) {
   const nearPct = opts.nearPct ?? 90;
   const out = [];
   for (const { memoryDir } of memoryDirs) {
-    if (!fs24.existsSync(memoryDir)) continue;
+    if (!fs25.existsSync(memoryDir)) continue;
     let files;
     try {
-      files = fs24.readdirSync(memoryDir);
+      files = fs25.readdirSync(memoryDir);
     } catch {
       continue;
     }
@@ -27542,7 +27689,7 @@ function scanCapPressure(memoryDirs, config3, opts = {}) {
       if (!f.endsWith(".md") || f === "MEMORY.md" || f === "REGISTRY.md" || f === "MEMORY_ARCHIVE.md") continue;
       let content;
       try {
-        content = fs24.readFileSync(path23.join(memoryDir, f), "utf-8");
+        content = fs25.readFileSync(path24.join(memoryDir, f), "utf-8");
       } catch {
         continue;
       }
@@ -27592,8 +27739,8 @@ process.emitWarning = ((warning, ...rest) => {
   return _emitWarning(warning, ...rest);
 });
 migrateFromRecall();
-var SERVER_DIR = path24.join(os7.homedir(), ".claude", "nous");
-var CONFIG_PATH = path24.join(SERVER_DIR, "nous.config.jsonc");
+var SERVER_DIR = path25.join(os8.homedir(), ".claude", "nous");
+var CONFIG_PATH = path25.join(SERVER_DIR, "nous.config.jsonc");
 var config2 = loadConfig(CONFIG_PATH);
 var GLOBAL_MEMORY_DIR = ensureGlobalMemoryDir();
 config2.userMemory.dir = GLOBAL_MEMORY_DIR;
@@ -27631,7 +27778,7 @@ var server = new McpServer(
   }
 );
 function getProjectsRoot() {
-  return path24.join(os7.homedir(), ".claude", "projects");
+  return path25.join(os8.homedir(), ".claude", "projects");
 }
 var _db;
 function getDb() {
@@ -27931,28 +28078,12 @@ ${text}` }] };
     }
     if (action === "list") {
       const pend = listProposals("memory");
-      const text = pend.length ? pend.map((p2) => `- ${p2.id} \u2014 ${p2.note}`).join("\n") : "No staged memory proposals.";
+      const text = pend.length ? pend.map((p) => `- ${p.id} \u2014 ${p.note}`).join("\n") : "No staged memory proposals.";
       return { content: [{ type: "text", text }] };
     }
     if (!id) return { content: [{ type: "text", text: "apply requires an id." }], isError: true };
-    const p = getProposal(id);
-    if (!p || p.kind !== "memory") return { content: [{ type: "text", text: `No memory proposal '${id}'.` }], isError: true };
-    let spec;
-    try {
-      spec = JSON.parse(p.payload);
-    } catch {
-      return { content: [{ type: "text", text: "Proposal payload is not valid JSON." }], isError: true };
-    }
-    const memDir = spec.memoryDir || ensureMemoryDir(getCurrentProjectHash(), getProjectsRoot());
-    const result = handleSave(
-      // Pass the exact source filename so the condense updates the ORIGINAL file,
-      // never a re-derived (possibly different/new) one.
-      { name: spec.name, type: spec.type, description: spec.description, content: spec.content, file: spec.file },
-      memDir,
-      config2
-    );
-    if (!result.isError) clearProposal(id);
-    return { content: [{ type: "text", text: result.text }], isError: result.isError };
+    const r = applyMemoryProposalById(id);
+    return { content: [{ type: "text", text: r.text }], isError: !r.ok };
   }
 );
 server.registerTool(
@@ -27987,22 +28118,42 @@ function runScanCli() {
 }
 function seedRulesIfAbsent() {
   try {
-    const dest = path24.join(nousDir(), "RULES.md");
-    if (!fs25.existsSync(dest)) {
-      const distDir = path24.dirname(fileURLToPath(import.meta.url));
-      const tpl = path24.join(distDir, "..", "RULES.default.md");
-      fs25.mkdirSync(path24.dirname(dest), { recursive: true });
-      if (fs25.existsSync(tpl)) fs25.copyFileSync(tpl, dest);
+    const dest = path25.join(nousDir(), "RULES.md");
+    if (!fs26.existsSync(dest)) {
+      const distDir = path25.dirname(fileURLToPath(import.meta.url));
+      const tpl = path25.join(distDir, "..", "RULES.default.md");
+      fs26.mkdirSync(path25.dirname(dest), { recursive: true });
+      if (fs26.existsSync(tpl)) fs26.copyFileSync(tpl, dest);
     }
   } catch {
   }
+}
+function applyMemoryProposalById(id) {
+  const p = getProposal(id);
+  if (!p || p.kind !== "memory") return { ok: false, text: `No memory proposal '${id}'.` };
+  let spec;
+  try {
+    spec = JSON.parse(p.payload);
+  } catch {
+    return { ok: false, text: "Proposal payload is not valid JSON." };
+  }
+  const memDir = spec.memoryDir || ensureMemoryDir(getCurrentProjectHash(), getProjectsRoot());
+  const result = handleSave(
+    // Pass the exact source filename so a condense updates the ORIGINAL file,
+    // never a re-derived (possibly different/new) one.
+    { name: spec.name, type: spec.type, description: spec.description, content: spec.content, file: spec.file },
+    memDir,
+    config2
+  );
+  if (!result.isError) clearProposal(id);
+  return { ok: !result.isError, text: result.text };
 }
 function buildSessionContext() {
   const parts = [];
   const daily = injectDaily(config2, config2.userMemory.dir);
   if (daily) parts.push("**RECENT DAYS (Nous daily digest):**\n" + daily);
   try {
-    const rules = fs25.readFileSync(path24.join(nousDir(), "RULES.md"), "utf8").trim();
+    const rules = fs26.readFileSync(path25.join(nousDir(), "RULES.md"), "utf8").trim();
     if (rules) parts.push("**SAVE RULES (nous_rules to edit):**\n" + rules);
   } catch {
   }
@@ -28017,11 +28168,11 @@ function buildSessionContext() {
 }
 function onboardingHint() {
   try {
-    const hasProfile = fs25.existsSync(path24.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename));
+    const hasProfile = fs26.existsSync(path25.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename));
     let memories = 0;
     for (const { memoryDir } of readDirs()) {
       try {
-        for (const f of fs25.readdirSync(memoryDir)) {
+        for (const f of fs26.readdirSync(memoryDir)) {
           if (!f.endsWith(".md")) continue;
           if ([config2.indexFile, config2.registryFile, ARCHIVE_FILENAME, "NOUS_NOTATION.md", "RECALL_NOTATION.md", config2.userMemory.filename].includes(f))
             continue;
@@ -28079,8 +28230,8 @@ async function runCli() {
     const parts = [];
     if (config2.userMemory.alwaysLoad) {
       try {
-        const raw = fs25.readFileSync(
-          path24.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename),
+        const raw = fs26.readFileSync(
+          path25.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename),
           "utf8"
         );
         const m = raw.match(/^---[\s\S]*?\n---\n?([\s\S]*)$/);
@@ -28132,7 +28283,9 @@ async function runCli() {
       return true;
     }
     let staged = 0;
+    let applied = 0;
     const rejected = [];
+    const failed = [];
     for (const it of items) {
       if (!it.note || !it.payload) continue;
       const kind = it.kind === "skill" || it.kind === "memory" ? it.kind : "memory";
@@ -28151,7 +28304,7 @@ async function runCli() {
         const target = skillFile(config2, name);
         let current = "";
         try {
-          current = fs25.readFileSync(target, "utf8");
+          current = fs26.readFileSync(target, "utf8");
         } catch {
           current = "";
         }
@@ -28183,18 +28336,50 @@ async function runCli() {
           content: it.payload
         });
       }
-      addProposal({
+      const prop = addProposal({
         kind,
         target: spec.name ?? it.target ?? "(unspecified)",
         note: it.note,
         payload,
         baseHash: it.baseHash ?? sha("")
       });
+      if (!config2.review.approvalGate) {
+        const r = applyMemoryProposalById(prop.id);
+        if (r.ok) applied++;
+        else failed.push(`${prop.note}: ${r.text}`);
+        continue;
+      }
       staged++;
     }
-    process.stdout.write(
-      `staged ${staged} proposal(s)` + (rejected.length ? `; rejected ${rejected.length}: ${rejected.join("; ")}` : "") + "\n"
-    );
+    const parts = [`staged ${staged} proposal(s)`];
+    if (applied) parts.push(`auto-applied ${applied}`);
+    if (failed.length) parts.push(`apply failed ${failed.length}: ${failed.join("; ")}`);
+    if (rejected.length) parts.push(`rejected ${rejected.length}: ${rejected.join("; ")}`);
+    process.stdout.write(parts.join("; ") + "\n");
+    return true;
+  }
+  if (argv.includes("--backup") || argv.includes("--backup-if-due")) {
+    const auto = argv.includes("--backup-if-due");
+    const destOverride = argVal("--dest");
+    if (auto) {
+      if (!config2.backup.onSessionEnd) return true;
+      if (!backupDue(config2, Date.now())) return true;
+    }
+    const report = runBackup(readDirs(), config2, {
+      destOverride,
+      writeExport: (outputPath) => {
+        const dirs = readDirs();
+        handleExport({ outputPath }, dirs, config2.registryFile);
+        try {
+          return JSON.parse(fs26.readFileSync(outputPath, "utf8")).memories.length;
+        } catch {
+          return 0;
+        }
+      },
+      dbPath: path25.join(nousDir(), "nous.db"),
+      rulesPath: path25.join(nousDir(), "RULES.md")
+    });
+    process.stdout.write(formatBackup(report) + "\n");
     return true;
   }
   if (argv.includes("--skill-index")) {
@@ -28260,17 +28445,17 @@ async function runCli() {
   }
   if (argv.includes("--onboard-state")) {
     const hash2 = getCurrentProjectHash();
-    const memDir = path24.join(getProjectsRoot(), hash2, "memory");
-    const profilePath = path24.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename);
+    const memDir = path25.join(getProjectsRoot(), hash2, "memory");
+    const profilePath = path25.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename);
     let memories = 0;
     let foreign = 0;
     try {
-      for (const f of fs25.readdirSync(memDir)) {
+      for (const f of fs26.readdirSync(memDir)) {
         if (!f.endsWith(".md")) continue;
         if ([config2.indexFile, config2.registryFile, ARCHIVE_FILENAME, "NOUS_NOTATION.md", "RECALL_NOTATION.md"].includes(f)) continue;
         memories++;
         try {
-          const raw = fs25.readFileSync(path24.join(memDir, f), "utf8");
+          const raw = fs26.readFileSync(path25.join(memDir, f), "utf8");
           if (!/metadata:[\s\S]*?\bnous:/.test(raw) && !/metadata:[\s\S]*?\brecall:/.test(raw)) foreign++;
         } catch {
         }
@@ -28279,27 +28464,27 @@ async function runCli() {
     }
     let registryEntries = 0;
     try {
-      registryEntries = loadRegistry(path24.join(memDir, config2.registryFile)).size;
+      registryEntries = loadRegistry(path25.join(memDir, config2.registryFile)).size;
     } catch {
     }
     const db = getDb();
     const s = db ? dbStats(db) : null;
     let transcripts = 0;
     try {
-      transcripts = fs25.readdirSync(path24.join(getProjectsRoot(), hash2)).filter((f) => f.endsWith(".jsonl")).length;
+      transcripts = fs26.readdirSync(path25.join(getProjectsRoot(), hash2)).filter((f) => f.endsWith(".jsonl")).length;
     } catch {
     }
     const out = {
       project: hash2,
       memoryDir: memDir,
-      profile: { path: profilePath, exists: fs25.existsSync(profilePath) },
+      profile: { path: profilePath, exists: fs26.existsSync(profilePath) },
       memories,
       foreignMemories: foreign,
-      indexExists: fs25.existsSync(path24.join(memDir, config2.indexFile)),
-      archiveExists: fs25.existsSync(path24.join(memDir, ARCHIVE_FILENAME)),
+      indexExists: fs26.existsSync(path25.join(memDir, config2.indexFile)),
+      archiveExists: fs26.existsSync(path25.join(memDir, ARCHIVE_FILENAME)),
       registryEntries,
-      rulesExist: fs25.existsSync(path24.join(nousDir(), "RULES.md")),
-      configExists: fs25.existsSync(CONFIG_PATH),
+      rulesExist: fs26.existsSync(path25.join(nousDir(), "RULES.md")),
+      configExists: fs26.existsSync(CONFIG_PATH),
       coldTier: s ? { sessions: s.sessions, unsummarized: s.unsummarized, messages: s.messages, lastIndex: s.lastIndex ?? null, fts5: s.ftsAvailable } : null,
       transcriptsOnDisk: transcripts,
       needs: []

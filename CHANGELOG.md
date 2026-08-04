@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.6
+
+Memory stops asking permission; skills keep asking. Plus backups, because the store lives somewhere nothing backs up.
+
+- **feat(review):** `review.approvalGate` now defaults **false**, and is wired into the background path for the first time — it was previously read only by the legacy nudge hook, so in default `mode:"background"` the setting did nothing and proposals were always staged. Memory writes (new memories and condenses) now apply immediately. The evidence for this: staged condense proposals sat unapplied while the memories they would fix kept overflowing their cap, and for several versions the staged payload could not even be applied. A gate whose failure mode is invisible isn't safety. Auto-applied writes still go through `nous_save`, so caps, notation, dedup and the security scan all still hold, and `nous_save` copies the previous version into `.backups/` first — every auto-applied write is reversible.
+- **Skills remain gated** (`skills.approvalGate`, default true). Not caution-as-reflex: hermes-agent can write skills directly because it refuses to touch pinned, user-owned, hub-installed or bundled skills, and that ownership model is what makes direct writes safe. Nous reserves exactly two names and has no ownership tracking, so direct skill writes without that guard is the genuinely risky combination — a skill steers behavior every time it loads. The principle: match Hermes's frictionlessness where Nous has the same guardrails (backups, caps, validation), keep the gate where Nous lacks one Hermes relies on.
+- **feat(backup):** new `/nous:backup` command and `backup.*` config. The store lives under `~/.claude`, which nothing backs up by default, so a reinstall, a profile reset, or a lost machine takes months of accumulated memory with it. Destinations support `~`, `%VAR%` and `$VAR`, so a synced folder is portable (`"%OneDrive%/Backups/nous"`). Each run writes a timestamped folder with **two deliberately redundant layers**: `memories.json` (restorable via `nous_import`) and plain `.md` copies including `MEMORY.md`/`MEMORY_ARCHIVE.md`, readable with nothing but a text editor — so a restore never depends on the plugin still working or the export format being stable. `RULES.md` is always included; `nous.db` only when `includeSessions` is on, since it reaches tens of MB and grows every session.
+- **feat(backup):** automatic backups from the SessionEnd hook, gated by `minIntervalHours` (default 12) so a short session doesn't rewrite a synced folder and burn upload bandwidth. Runs *before* summarization, so a slow summarizer can't cost you the backup. Retention keeps the newest `keep` (default 14); pruning failures never fail an otherwise-good backup. A missing destination is reported rather than silently guessed — a silent failure defeats the point of a backup.
+- **refactor:** memory-proposal apply logic extracted so `nous_maintain action:"apply"` and the auto-apply path are the same code, and can't drift.
+
+Deliberately not built: an MCP-resource layer to browse memories by `@`-mention. Memories are already plain `.md` files with a readable index, `/nous:find`, and `nous_load` — a resource layer would be a nicer front door to things already reachable. For a plugin, Claude Code *is* the UI.
+
 ## 1.2.5
 
 Routing correction and an applicability bug, both found reviewing 1.2.4 before installing it.

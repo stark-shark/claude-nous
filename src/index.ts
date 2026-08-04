@@ -30,6 +30,7 @@ import { handleCheck } from "./tools/check.js";
 import { handleDecode } from "./tools/decode.js";
 import { handleRegistry } from "./tools/registry.js";
 import { loadRegistry } from "./lib/registry.js";
+import { runBackup, backupDue, formatBackup } from "./lib/backup.js";
 import { ARCHIVE_FILENAME } from "./lib/index-manager.js";
 import { handleExport } from "./tools/export.js";
 import { handleImport } from "./tools/import.js";
@@ -503,24 +504,8 @@ server.registerTool(
     }
     // apply
     if (!id) return { content: [{ type: "text" as const, text: "apply requires an id." }], isError: true };
-    const p = getProposal(id);
-    if (!p || p.kind !== "memory") return { content: [{ type: "text" as const, text: `No memory proposal '${id}'.` }], isError: true };
-    let spec: { name: string; type: "fb" | "proj" | "ref" | "usr"; description: string; content: string; memoryDir?: string; file?: string };
-    try {
-      spec = JSON.parse(p.payload);
-    } catch {
-      return { content: [{ type: "text" as const, text: "Proposal payload is not valid JSON." }], isError: true };
-    }
-    const memDir = spec.memoryDir || ensureMemoryDir(getCurrentProjectHash(), getProjectsRoot());
-    const result = handleSave(
-      // Pass the exact source filename so the condense updates the ORIGINAL file,
-      // never a re-derived (possibly different/new) one.
-      { name: spec.name, type: spec.type, description: spec.description, content: spec.content, file: spec.file },
-      memDir,
-      config
-    );
-    if (!result.isError) clearProposal(id);
-    return { content: [{ type: "text" as const, text: result.text }], isError: result.isError };
+    const r = applyMemoryProposalById(id);
+    return { content: [{ type: "text" as const, text: r.text }], isError: !r.ok };
   }
 );
 
@@ -580,6 +565,38 @@ function seedRulesIfAbsent(): void {
   } catch {
     /* best effort */
   }
+}
+
+// Apply one staged memory proposal (a new memory or a condense) through
+// nous_save, so it goes through the same cap/notation/security validation as any
+// other write and gets the same .backups/ copy. Shared by nous_maintain's apply
+// action and the auto-apply path, so both behave identically.
+function applyMemoryProposalById(id: string): { ok: boolean; text: string } {
+  const p = getProposal(id);
+  if (!p || p.kind !== "memory") return { ok: false, text: `No memory proposal '${id}'.` };
+  let spec: {
+    name: string;
+    type: "fb" | "proj" | "ref" | "usr";
+    description: string;
+    content: string;
+    memoryDir?: string;
+    file?: string;
+  };
+  try {
+    spec = JSON.parse(p.payload);
+  } catch {
+    return { ok: false, text: "Proposal payload is not valid JSON." };
+  }
+  const memDir = spec.memoryDir || ensureMemoryDir(getCurrentProjectHash(), getProjectsRoot());
+  const result = handleSave(
+    // Pass the exact source filename so a condense updates the ORIGINAL file,
+    // never a re-derived (possibly different/new) one.
+    { name: spec.name, type: spec.type, description: spec.description, content: spec.content, file: spec.file },
+    memDir,
+    config
+  );
+  if (!result.isError) clearProposal(id);
+  return { ok: !result.isError, text: result.text };
 }
 
 // Daily digest + RULES.md + pending staged proposals — the SessionStart block.
@@ -777,7 +794,9 @@ async function runCli(): Promise<boolean> {
       return true;
     }
     let staged = 0;
+    let applied = 0;
     const rejected: string[] = [];
+    const failed: string[] = [];
     for (const it of items) {
       if (!it.note || !it.payload) continue;
       const kind = it.kind === "skill" || it.kind === "memory" ? it.kind : "memory";
@@ -843,20 +862,65 @@ async function runCli(): Promise<boolean> {
           content: it.payload,
         });
       }
-      addProposal({
+      const prop = addProposal({
         kind,
         target: spec.name ?? it.target ?? "(unspecified)",
         note: it.note,
         payload,
         baseHash: it.baseHash ?? sha(""),
       });
+
+      // Auto-apply memory writes when the gate is off. A gate nobody acts on
+      // produces nothing: staged condenses sat unapplied while the memories they
+      // would fix kept overflowing their cap. Memory is safe to apply directly —
+      // it is inert text, it still passes nous_save's cap/notation/security
+      // validation, and nous_save copies the previous version into .backups/
+      // first, so every auto-applied write is reversible. SKILLS are never
+      // auto-applied here: a skill steers behavior every time it loads, and Nous
+      // has no ownership model to protect user-authored ones.
+      if (!config.review.approvalGate) {
+        const r = applyMemoryProposalById(prop.id);
+        if (r.ok) applied++;
+        else failed.push(`${prop.note}: ${r.text}`);
+        continue;
+      }
       staged++;
     }
-    process.stdout.write(
-      `staged ${staged} proposal(s)` +
-        (rejected.length ? `; rejected ${rejected.length}: ${rejected.join("; ")}` : "") +
-        "\n"
-    );
+    const parts = [`staged ${staged} proposal(s)`];
+    if (applied) parts.push(`auto-applied ${applied}`);
+    if (failed.length) parts.push(`apply failed ${failed.length}: ${failed.join("; ")}`);
+    if (rejected.length) parts.push(`rejected ${rejected.length}: ${rejected.join("; ")}`);
+    process.stdout.write(parts.join("; ") + "\n");
+    return true;
+  }
+
+  // Back up the store to a user-chosen destination. `--backup-if-due` is the
+  // hook path: it respects backup.enabled / onSessionEnd / minIntervalHours and
+  // stays silent when nothing is owed, so it can run on every SessionEnd.
+  if (argv.includes("--backup") || argv.includes("--backup-if-due")) {
+    const auto = argv.includes("--backup-if-due");
+    const destOverride = argVal("--dest");
+    if (auto) {
+      if (!config.backup.onSessionEnd) return true;
+      if (!backupDue(config, Date.now())) return true;
+    }
+    const report = runBackup(readDirs(), config, {
+      destOverride,
+      writeExport: (outputPath) => {
+        const dirs = readDirs();
+        handleExport({ outputPath }, dirs, config.registryFile);
+        try {
+          return JSON.parse(fs.readFileSync(outputPath, "utf8")).memories.length;
+        } catch {
+          return 0;
+        }
+      },
+      dbPath: path.join(nousDir(), "nous.db"),
+      rulesPath: path.join(nousDir(), "RULES.md"),
+    });
+    // A silent failure defeats the point of a backup, so an unattended run still
+    // reports a missing destination.
+    process.stdout.write(formatBackup(report) + "\n");
     return true;
   }
 
