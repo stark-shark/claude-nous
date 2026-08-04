@@ -61,6 +61,96 @@ export function buildTranscript(db: Db, sessionId: string, cfg: NousConfig): str
   return kept.join("\n\n");
 }
 
+// Split a session into whole-turn chunks that together cover the WHOLE session.
+//
+// buildTranscript() keeps only the tail that fits maxTranscriptChars, so a
+// 1365-turn session was summarized as if it were its last few turns — the arc,
+// the decisions and the early context were simply absent, and feeding a hard
+// truncation to the summarizer is what produced unparseable replies.
+//
+// Token discipline: a session that fits in one chunk returns exactly one chunk,
+// so the common case costs precisely what it costs today (one call, no reduce).
+// Fan-out only happens when there is genuinely more session than one chunk, and
+// is hard-capped by capture.maxSummaryChunks. When a session needs more chunks
+// than the cap allows, chunks are sampled EVENLY (always keeping the first and
+// last) so the summary still spans the session instead of over-weighting one end.
+export function buildTranscriptChunks(db: Db, sessionId: string, cfg: NousConfig): string[] {
+  let rows: Row[];
+  try {
+    rows = db.raw
+      .prepare("SELECT role, ts, content FROM messages WHERE session_id=? AND role<>'meta' ORDER BY id")
+      .all(sessionId) as unknown as Row[];
+  } catch {
+    return [];
+  }
+  if (rows.length === 0) return [];
+
+  const lines = rows.map(
+    (r) => `${r.role}: ${capTurn(r.content ?? "", cfg.capture.perTurnCap)}`
+  );
+
+  const limit = Math.max(1, cfg.capture.maxTranscriptChars);
+  const chunks: string[] = [];
+  let cur: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    // Never split a turn: an over-long line becomes its own chunk.
+    if (cur.length > 0 && used + line.length > limit) {
+      chunks.push(cur.join("\n\n"));
+      cur = [];
+      used = 0;
+    }
+    cur.push(line);
+    used += line.length;
+  }
+  if (cur.length > 0) chunks.push(cur.join("\n\n"));
+
+  const max = Math.max(1, cfg.capture.maxSummaryChunks);
+  if (chunks.length <= max) return chunks;
+
+  // Evenly spaced sample across the session, endpoints included. With max === 1
+  // the spacing divisor would be 0 (NaN index, undefined chunk), so fall back to
+  // the LAST chunk — matching buildTranscript's tail semantics for the callers
+  // that deliberately want a single summarizer call.
+  const picked: string[] = [];
+  const denom = max - 1;
+  for (let i = 0; i < max; i++) {
+    const idx = denom === 0 ? chunks.length - 1 : Math.round((i * (chunks.length - 1)) / denom);
+    picked.push(chunks[idx]);
+  }
+  return picked;
+}
+
+// Map step for a multi-chunk session. Deliberately asks for compact PROSE, not
+// JSON: only the reduce step needs to produce the structured object, so the
+// per-chunk replies stay short and cheap.
+export function chunkSummarizerPrompt(chunk: string, i: number, n: number): string {
+  return (
+    `You are summarizing PART ${i + 1} OF ${n} of one long Claude Code session. ` +
+    "Reply with at most 120 words of plain prose — no JSON, no fences, no preamble. " +
+    "Capture what happened in THIS part: what was attempted, what was decided, what broke, what got fixed. " +
+    "Keep file names, identifiers, commands and numbers verbatim. " +
+    "Do not speculate about parts you cannot see.\n\n" +
+    `TRANSCRIPT PART ${i + 1}/${n}:\n${chunk}`
+  );
+}
+
+// Reduce step: fold the per-chunk prose into the single structured summary.
+export function reducerPrompt(partials: string[]): string {
+  return (
+    "You are producing the final summary of ONE Claude Code session from ordered partial summaries of it. " +
+    "Reply with ONLY a JSON object, no prose, no code fence:\n" +
+    '{"summary": string, "decisions": string[], "open_threads": string[], "keywords": string[]}\n' +
+    "- summary: 2-4 sentences covering the WHOLE session arc, not just the end.\n" +
+    "- decisions: concrete choices made (empty array if none).\n" +
+    "- open_threads: unfinished work / next steps (empty array if none).\n" +
+    "- keywords: 5-10 search terms someone might use LATER to find this session. Include synonyms, " +
+    "the general topic, and related tech that do NOT appear verbatim above (search is keyword-only — you are its semantic bridge).\n" +
+    "Be specific: keep file names, identifiers, numbers verbatim.\n\n" +
+    partials.map((p, i) => `PART ${i + 1}:\n${p}`).join("\n\n")
+  );
+}
+
 export function summarizerPrompt(transcript: string): string {
   return (
     "You are summarizing one Claude Code session for a durable memory index. " +

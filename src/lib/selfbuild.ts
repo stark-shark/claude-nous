@@ -148,6 +148,77 @@ export function getProposal(id: string): Proposal | undefined {
 
 export function clearProposal(id: string): void {
   writePending(readPending().filter((p) => p.id !== id));
+  unmarkSurfaced(id);
+}
+
+// --- surfacing ledger --------------------------------------------------------
+//
+// The SessionStart block is the only place proposals were announced, so anything
+// the background review staged MID-session stayed invisible until the next
+// session — a staged condense could sit unnoticed indefinitely while the memory
+// it would fix kept overflowing. This tracks which proposals have already been
+// announced so the UserPromptSubmit hook can surface new ones exactly once,
+// without re-nagging about proposals the user has already seen and ignored.
+
+function surfacedPath(): string {
+  return path.join(stateDir(), "surfaced.json");
+}
+
+function readSurfaced(): string[] {
+  try {
+    const v = JSON.parse(fs.readFileSync(surfacedPath(), "utf8"));
+    return Array.isArray(v) ? (v as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSurfaced(ids: string[]): void {
+  try {
+    fs.mkdirSync(stateDir(), { recursive: true });
+    writeFileAtomic(surfacedPath(), JSON.stringify(ids, null, 2));
+  } catch {
+    /* best effort — never break a turn over the ledger */
+  }
+}
+
+// Proposals staged but never announced yet.
+export function unsurfacedProposals(): Proposal[] {
+  const seen = new Set(readSurfaced());
+  return readPending().filter((p) => !seen.has(p.id));
+}
+
+// Merges against the CURRENT on-disk set rather than a snapshot, so a concurrent
+// session's marks are preserved. The ledger is global per-user (stateDir()), and
+// two sessions can still both read the pre-update set and both announce the same
+// proposal — the residual failure is a duplicate notice, which is harmless and
+// self-correcting; pending.json is never touched here, so nothing is lost.
+export function markSurfaced(ids: string[]): void {
+  if (ids.length === 0) return;
+  // Keep the ledger bounded to live proposals so it can't grow without limit.
+  const live = new Set(readPending().map((p) => p.id));
+  const merged = [...new Set([...readSurfaced(), ...ids])].filter((id) => live.has(id));
+  writeSurfaced(merged);
+}
+
+function unmarkSurfaced(id: string): void {
+  const cur = readSurfaced();
+  if (cur.includes(id)) writeSurfaced(cur.filter((x) => x !== id));
+}
+
+// Which tool actually applies a given proposal kind. The SessionStart block used
+// to tell the user to review every kind with nous_rules/nous_skill, but a
+// `memory` proposal is applied with nous_maintain — naming the wrong tool is why
+// staged condenses went unapplied.
+export function applyToolFor(kind: Proposal["kind"]): string {
+  switch (kind) {
+    case "memory":
+      return 'nous_maintain action:"apply"';
+    case "rules":
+      return "nous_rules";
+    case "skill":
+      return "nous_skill";
+  }
 }
 
 function hashInt(s: string): number {

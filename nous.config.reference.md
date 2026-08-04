@@ -17,6 +17,34 @@
 - **Default:** 200
 - **Description:** Maximum number of index ENTRIES (`- [name](file) — desc` lines). Headers, section titles, and blank lines are not counted. When exceeded, the oldest (topmost) entries are moved to `MEMORY_ARCHIVE.md` in the same directory — never deleted. Restore an entry by moving its line back to the index.
 
+### indexMaxBytes
+- **Type:** number
+- **Default:** 12000 (0 = unlimited)
+- **Description:** Maximum SIZE of the index file in bytes. The index is injected at session start, so bytes — not entry count — decide whether it survives injection intact. An index can sit comfortably under `indexMaxLines` and still exceed the injection budget, in which case it is silently truncated at load and most of it stops reaching the model with no signal at all. Overflow rotates the oldest entries into `MEMORY_ARCHIVE.md`, exactly like entry-count overflow. If the index's own non-entry prose (headings, notes) exceeds the budget, rotation cannot fix it and `nous_save` warns instead of deleting your headings.
+
+### indexMaxEntryChars
+- **Type:** number
+- **Default:** 200 (0 = unlimited)
+- **Description:** Maximum length of a single index entry's description; longer ones are truncated with an ellipsis. Over-long one-liners are the main thing that pushes an index over `indexMaxBytes`, and clipping one description is far less destructive than rotating a whole entry out of the index.
+
+### indexArchiveAfterDays
+- **Type:** number
+- **Default:** 90 (0 = disabled)
+- **Description:** Age-based index tiering. A memory untouched for longer than this — and whose access count is below `indexArchiveMinAccess` — has its index pointer moved to `MEMORY_ARCHIVE.md` even when the index is comfortably within budget, keeping the injected index a picture of **current** work. The memory file itself is NOT modified and its lifecycle state is unchanged; only the pointer moves. Age comes from the memory's own `metadata.nous.updated`; the index line carries no metadata, because `MEMORY.md` is injected every session and the facts already live in the memory file. Evaluated by the **curation scan** (SessionStart), not on every save — the scan already reads each memory exactly once, whereas doing it per-save would force a frontmatter sweep of the whole index on every write. `usr`-type memories are never index-tiered.
+
+### indexArchiveMinAccess
+- **Type:** number
+- **Default:** 3
+- **Description:** An entry loaded at least this many times is never age-tiered. Repeated use is the strongest signal a memory still matters regardless of when it was written — a reference loaded 31 times should not be archived for being a year old.
+
+### Rotation order
+
+The budget triggers (`indexMaxLines`, `indexMaxBytes`) select **coldest-first**: lowest access count, then least recently updated. Rotation was previously by line *position*, which only approximated recency — position reflects insertion order, so a heavily-used old memory was evicted ahead of an untouched one added yesterday. `indexArchiveAfterDays` instead archives *exactly* the entries that are past the age threshold, since "the coldest N" could evict a fresh entry that merely ranks cold.
+
+Guarantees: the entry being written is never rotated (it is the most recently touched thing in the index by definition); a dangling index line whose memory file is gone sorts as coldest so it rotates out first; and every line pointing at a rotated filename is moved, so a duplicated link cannot survive rotation. A save that is within budget performs no frontmatter reads at all — the sweep is paid for only when a limit is actually exceeded.
+
+Each archived line is annotated with the access data that justified it, e.g. `<!-- rotated: untouched > 90d; used: 0; updated: 2025-01-01 -->`. Drop that comment when moving a line back into the index; if you forget, a later rotation replaces the stamp rather than stacking a second one.
+
 ### registryFile
 - **Type:** string
 - **Default:** "REGISTRY.md"
@@ -98,7 +126,7 @@
 - **Description:** Extra days past the stale threshold before a memory is archived.
 
 ### scan (scope)
-The auto-apply scan only mutates the **current project** (the cwd the session was launched in) — it never silently changes other projects' memories. The always-loaded `user.md` profile is exempt from lifecycle archiving.
+The auto-apply scan only mutates the **current project** (the cwd the session was launched in) — it never silently changes other projects' memories. **Every `usr`-type memory is exempt from lifecycle archiving**, not just the one at `userMemory.filename`: the exemption used to be filename-only, which archived a real profile saved as `user_profile.md` (it missed the reserved `user`/`profile` name, so it never got the canonical filename). That failure is self-reinforcing — an archived profile leaves the index, so it is never loaded, so its access count stays 0, so it stays archived. Identity memory is durable by nature and is exempt by type.
 
 ### review.enabled
 - **Type:** boolean
@@ -124,3 +152,39 @@ The auto-apply scan only mutates the **current project** (the cwd the session wa
 - **Type:** boolean
 - **Default:** true
 - **Description:** When true, the SessionStart hook injects `user.md`'s body (fenced) into context at the start of every session — the Hermes USER.md behavior. The profile is scoped to the USER (global), shared across all projects.
+
+## Pre-turn recall + capture (v1.2.3)
+
+> Note: the `ladder`, `daily`, `rules`, `skills` and `retention` groups are not
+> yet documented here — see `src/lib/config.ts`, which carries the rationale for
+> every default inline.
+
+### preturn.looseFallback
+- **Type:** boolean
+- **Default:** true
+- **Description:** When the strict all-terms (AND) query finds nothing, retry with OR (any term). Kept on because strict AND over ~12 salient terms misses whenever a single content word is absent from history, which would leave pre-turn recall almost always empty. The noise this used to produce came from OR accepting a **one-term** match — that is bounded by `preturn.minTermCoverage` rather than by disabling the fallback.
+
+### preturn.minTermCoverage
+- **Type:** number (0..1)
+- **Default:** 0.5 (0 = accept any OR match, the pre-v1.2.3 behavior)
+- **Description:** Minimum fraction of the prompt's salient terms a loose hit must actually contain, floored at 2 terms and capped at 4. The cap matters: a pure fraction would demand 6 matches on a 12-term prompt, which no genuinely related session would clear, so long prompts would silently lose recall. Four distinct term matches is strong evidence of relevance at any prompt length.
+
+### preturn.excludeProjects
+- **Type:** string[]
+- **Default:** [] (nothing excluded)
+- **Description:** Case-insensitive substring patterns matched against a session's project hash. Matching sessions are never injected as pre-turn reminders, though they stay fully searchable via `nous_search`. Use it to keep sessions run from inside a plugin/tooling checkout out of recall: those sessions are *about* the tooling rather than about your work, and they crowd out real hits. Example: `["rpm-plugi", "claude-nous"]`.
+
+### capture.maxTranscriptChars
+- **Type:** number
+- **Default:** 120000 (~30k tokens)
+- **Description:** Cap on the summarizer input **per chunk**. Sessions larger than this are split into whole-turn chunks rather than truncated to the tail. Raised from 60000 in 1.2.3: the old value was so conservative relative to Haiku's context that even a mid-size 217-turn session split into 4 chunks, paying per-call overhead and a reduce step for no reason. Measured chunk counts at the new default: 21 turns → 1, 217 turns → 2, 1196/1365 turns → 6 (the `maxSummaryChunks` ceiling).
+
+### capture.maxSummaryChunks
+- **Type:** number
+- **Default:** 6
+- **Description:** Hard cap on summarizer fan-out for one session. A session that fits in a single chunk takes the single-call path, so the common case costs exactly one Haiku call — the same as before chunking existed. Longer sessions are mapped per chunk then reduced into one summary; when a session needs more chunks than this cap, chunks are sampled evenly (always keeping the first and last) so the summary still spans the whole session. Token burn is therefore bounded by config, not by session length.
+
+### capture.parseRetries
+- **Type:** number
+- **Default:** 1
+- **Description:** Extra attempts when the summarizer's reply doesn't parse as JSON, before falling back to the `[summarization failed]` placeholder. A single malformed response used to mark a session permanently failed.

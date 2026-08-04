@@ -29,6 +29,8 @@ import { handleSearch } from "./tools/search.js";
 import { handleCheck } from "./tools/check.js";
 import { handleDecode } from "./tools/decode.js";
 import { handleRegistry } from "./tools/registry.js";
+import { loadRegistry } from "./lib/registry.js";
+import { ARCHIVE_FILENAME } from "./lib/index-manager.js";
 import { handleExport } from "./tools/export.js";
 import { handleImport } from "./tools/import.js";
 import { searchSessions, searchSessionsDb, getAnchoredView } from "./lib/sessions.js";
@@ -39,13 +41,16 @@ import { indexAll, indexFile } from "./lib/indexer.js";
 import {
   buildTranscript,
   summarizerPrompt,
+  buildTranscriptChunks,
+  chunkSummarizerPrompt,
+  reducerPrompt,
   parseSummary,
   writeSummary,
   writePlaceholder,
   pendingSummaries,
 } from "./lib/summarize.js";
 import { injectDaily } from "./lib/daily.js";
-import { nousDir, addProposal, listProposals, getProposal, clearProposal, sha, type Proposal } from "./lib/selfbuild.js";
+import { nousDir, addProposal, listProposals, getProposal, clearProposal, sha, markSurfaced, unsurfacedProposals, applyToolFor, type Proposal } from "./lib/selfbuild.js";
 import { runRetention, formatRetention } from "./lib/retention.js";
 import { preturnRecall } from "./lib/preturn.js";
 import { scanCapPressure, condensePrompt } from "./lib/maintain.js";
@@ -588,14 +593,79 @@ function buildSessionContext(): string {
   } catch {
     /* no rules yet */
   }
+  // First-run nudge. A fresh install is silent by design, so someone who adds
+  // Nous after months of Claude Code use gets an empty memory system and no
+  // indication that anything needs doing. Shown only while it IS empty, so it
+  // disappears on its own and never nags an established store.
+  const firstRun = onboardingHint();
+  if (firstRun) parts.push(firstRun);
+
   const pend = listProposals();
   if (pend.length) {
-    parts.push(
-      `**NOUS PENDING (${pend.length}):** background review staged proposals — review with nous_rules/nous_skill:\n` +
-        pend.map((p) => `- [${p.kind}] ${p.id} — ${p.note}`).join("\n")
-    );
+    parts.push(formatProposalBlock(pend, `NOUS PENDING (${pend.length})`));
+    // Everything announced here counts as seen, so the mid-session notice only
+    // ever reports proposals staged AFTER this point.
+    markSurfaced(pend.map((p) => p.id));
   }
   return parts.join("\n\n");
+}
+
+// One line at SessionStart when the memory system is effectively unused, naming
+// what is missing so the user knows /nous:init exists. Cheap: a few existsSync
+// calls plus one directory listing, and it returns "" as soon as a profile and
+// any memory exist.
+function onboardingHint(): string {
+  try {
+    const hasProfile = fs.existsSync(path.join(GLOBAL_MEMORY_DIR, config.userMemory.filename));
+
+    // Count memories across EVERY project, not just this one. A new project
+    // directory is not a fresh install — checking only the current project made
+    // the notice fire for an established user the moment they opened new work.
+    let memories = 0;
+    for (const { memoryDir } of readDirs()) {
+      try {
+        for (const f of fs.readdirSync(memoryDir)) {
+          if (!f.endsWith(".md")) continue;
+          if (
+            [config.indexFile, config.registryFile, ARCHIVE_FILENAME, "NOUS_NOTATION.md", "RECALL_NOTATION.md", config.userMemory.filename].includes(f)
+          )
+            continue;
+          memories++;
+          if (hasProfile) return ""; // established store — stay quiet
+        }
+      } catch {
+        /* unreadable dir — keep looking */
+      }
+    }
+    if (hasProfile && memories > 0) return "";
+
+    const missing: string[] = [];
+    if (!hasProfile) missing.push("no user profile (nothing injected at session start)");
+    if (memories === 0) missing.push("no memories saved yet");
+    const db = getDb();
+    if (db) {
+      const s = dbStats(db);
+      if (s.sessions === 0) missing.push("past conversations not indexed for recall");
+    }
+    if (missing.length === 0) return "";
+    return (
+      `**NOUS — FIRST RUN:** ${missing.join("; ")}. ` +
+      `Run \`/nous:init\` to set the memory system up from existing Claude Code history (approval-gated; nothing is written without review).`
+    );
+  } catch {
+    return ""; // never let the hint break a session start
+  }
+}
+
+// Shared rendering for the SessionStart block and the mid-session notice. Each
+// line names the tool that actually applies THAT kind of proposal.
+function formatProposalBlock(pend: Proposal[], heading: string): string {
+  return (
+    `**${heading}:** background review staged proposals — apply or dismiss each:\n` +
+    pend
+      .map((p) => `- [${p.kind}] ${p.id} — ${p.note} → apply with ${applyToolFor(p.kind)}`)
+      .join("\n")
+  );
 }
 
 function argVal(flag: string): string | undefined {
@@ -790,12 +860,132 @@ async function runCli(): Promise<boolean> {
     return true;
   }
 
+  // What does this install still need? Pure filesystem/DB inspection, no LLM —
+  // /nous:init works from these facts instead of guessing. Someone who installs
+  // Nous after months of Claude Code use has an EMPTY memory system next to a
+  // large conversation history, and nothing previously told them so.
+  if (argv.includes("--onboard-state")) {
+    const hash = getCurrentProjectHash();
+    // Deliberately does NOT create the dir — this is a read-only probe, and a
+    // question about what's missing must not itself change what's on disk.
+    const memDir = path.join(getProjectsRoot(), hash, "memory");
+    const profilePath = path.join(GLOBAL_MEMORY_DIR, config.userMemory.filename);
+
+    let memories = 0;
+    let foreign = 0; // memory-shaped files carrying no Nous metadata yet
+    try {
+      for (const f of fs.readdirSync(memDir)) {
+        if (!f.endsWith(".md")) continue;
+        if ([config.indexFile, config.registryFile, ARCHIVE_FILENAME, "NOUS_NOTATION.md", "RECALL_NOTATION.md"].includes(f)) continue;
+        memories++;
+        try {
+          const raw = fs.readFileSync(path.join(memDir, f), "utf8");
+          if (!/metadata:[\s\S]*?\bnous:/.test(raw) && !/metadata:[\s\S]*?\brecall:/.test(raw)) foreign++;
+        } catch {
+          /* counted as a memory regardless */
+        }
+      }
+    } catch {
+      /* no memory dir yet */
+    }
+
+    let registryEntries = 0;
+    try {
+      registryEntries = loadRegistry(path.join(memDir, config.registryFile)).size;
+    } catch {
+      /* no registry yet */
+    }
+
+    const db = getDb();
+    const s = db ? dbStats(db) : null;
+    // Transcripts on disk that the cold tier has not indexed yet.
+    let transcripts = 0;
+    try {
+      transcripts = fs
+        .readdirSync(path.join(getProjectsRoot(), hash))
+        .filter((f) => f.endsWith(".jsonl")).length;
+    } catch {
+      /* none */
+    }
+
+    const out = {
+      project: hash,
+      memoryDir: memDir,
+      profile: { path: profilePath, exists: fs.existsSync(profilePath) },
+      memories,
+      foreignMemories: foreign,
+      indexExists: fs.existsSync(path.join(memDir, config.indexFile)),
+      archiveExists: fs.existsSync(path.join(memDir, ARCHIVE_FILENAME)),
+      registryEntries,
+      rulesExist: fs.existsSync(path.join(nousDir(), "RULES.md")),
+      configExists: fs.existsSync(CONFIG_PATH),
+      coldTier: s
+        ? { sessions: s.sessions, unsummarized: s.unsummarized, messages: s.messages, lastIndex: s.lastIndex ?? null, fts5: s.ftsAvailable }
+        : null,
+      transcriptsOnDisk: transcripts,
+      needs: [] as string[],
+    };
+    if (!out.profile.exists) out.needs.push("profile");
+    if (s && transcripts > 0 && s.sessions === 0) out.needs.push("cold-tier-index");
+    if (s && s.unsummarized > 0) out.needs.push("cold-tier-summaries");
+    if (out.memories === 0) out.needs.push("seed-memories");
+    if (out.registryEntries === 0) out.needs.push("registry");
+    if (out.foreignMemories > 0) out.needs.push("adopt-existing-memories");
+    process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+    return true;
+  }
+
+  // Proposals staged since the last announcement, for the UserPromptSubmit hook.
+  // Zero LLM cost: reads two small JSON files. Emits nothing when there's
+  // nothing new, so a quiet session stays quiet.
+  if (argv.includes("--pending-notice")) {
+    const fresh = unsurfacedProposals();
+    if (fresh.length > 0) {
+      process.stdout.write(formatProposalBlock(fresh, `NOUS PENDING — NEW (${fresh.length})`));
+      markSurfaced(fresh.map((p) => p.id));
+    }
+    return true;
+  }
+
+  // How many chunks this session needs. 1 = the single-call path (no reduce), so
+  // the hook can keep the common case exactly as cheap as it is today.
+  if (argv.includes("--summarize-chunks")) {
+    const db = getDb();
+    const sid = argVal("--summarize-chunks");
+    if (!db || !sid) return true;
+    process.stdout.write(String(buildTranscriptChunks(db, sid, config).length) + "\n");
+    return true;
+  }
+
   // Build the summarizer prompt for a session (hook pipes this to headless Haiku).
+  // With --chunk N, emit the map-step prompt for chunk N instead of the whole-
+  // session prompt.
   if (argv.includes("--summarize-prompt")) {
     const db = getDb();
     const sid = argVal("--summarize-prompt");
     if (!db || !sid) return true;
+    const chunkArg = argVal("--chunk");
+    if (chunkArg !== undefined) {
+      const chunks = buildTranscriptChunks(db, sid, config);
+      const i = Number(chunkArg);
+      if (!Number.isInteger(i) || i < 0 || i >= chunks.length) return true;
+      process.stdout.write(chunkSummarizerPrompt(chunks[i], i, chunks.length));
+      return true;
+    }
     process.stdout.write(summarizerPrompt(buildTranscript(db, sid, config)));
+    return true;
+  }
+
+  // Reduce step: partial summaries on stdin (one per line, blank-line separated)
+  // become the final structured-summary prompt.
+  if (argv.includes("--reduce-prompt")) {
+    const raw = await readStdin();
+    const partials = raw
+      .split(/\n-{3,}\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (partials.length === 0) return true;
+    process.stdout.write(reducerPrompt(partials));
     return true;
   }
 

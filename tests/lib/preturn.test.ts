@@ -75,14 +75,41 @@ describe.skipIf(!sqliteAvailable())("preturnRecall", () => {
       ...DEFAULT_CONFIG,
       preturn: { ...DEFAULT_CONFIG.preturn, looseFallback: false },
     };
-    // Only one of the salient terms ("vite") appears in history — the strict
-    // all-terms query misses, and with looseFallback off nothing is injected.
-    const loose = preturnRecall(db, DEFAULT_CONFIG, "compare vite against webpack turbopack rspack");
-    const strict = preturnRecall(db, strictOnly, "compare vite against webpack turbopack rspack");
+    // "vite"/"proxy"/"config" are present but "trouble" is not, so the strict
+    // all-terms query misses. Coverage is 3 of 4 salient terms, clearing the
+    // floor — the loose path injects, strict does not.
+    const loose = preturnRecall(db, DEFAULT_CONFIG, "vite proxy config trouble");
+    const strict = preturnRecall(db, strictOnly, "vite proxy config trouble");
     expect(loose).toContain("loose match");
     expect(strict).toBe("");
     // A full strict match still injects.
     expect(preturnRecall(db, strictOnly, "the vite proxy config")).toContain("NOUS RECALL");
+  });
+
+  it("minTermCoverage rejects a loose hit that matches only one term", () => {
+    // History shares exactly ONE salient term ("kubernetes") with the prompt.
+    // That is the shape that surfaced unrelated sessions before the floor.
+    seed("sess-k8s", "projA", "kubernetes ingress annotations for the staging cluster");
+    const noFloor = {
+      ...DEFAULT_CONFIG,
+      preturn: { ...DEFAULT_CONFIG.preturn, minTermCoverage: 0 },
+    };
+    const prompt = "kubernetes versus nomad scheduling benchmarks writeup";
+    expect(preturnRecall(db, noFloor, prompt)).toContain("loose match");
+    expect(preturnRecall(db, DEFAULT_CONFIG, prompt)).toBe("");
+  });
+
+  it("excludeProjects keeps tooling-repo sessions out of the injection", () => {
+    seed("sess-plugin", "C--Users-me-rpm-plugi-6qdv72", "vite proxy daemon plugin internals");
+    const withExclude = {
+      ...DEFAULT_CONFIG,
+      preturn: { ...DEFAULT_CONFIG.preturn, excludeProjects: ["rpm-plugi"] },
+    };
+    // Same prompt, same history: included by default, filtered once excluded.
+    expect(preturnRecall(db, DEFAULT_CONFIG, "back to the vite proxy daemon")).toContain(
+      "NOUS RECALL"
+    );
+    expect(preturnRecall(db, withExclude, "back to the vite proxy daemon")).toBe("");
   });
 
   it("never surfaces subagent sessions and caps at maxSessions", () => {

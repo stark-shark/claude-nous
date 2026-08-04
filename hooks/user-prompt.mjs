@@ -50,6 +50,17 @@ if (
   if (trimmed) blocks.push(trimmed);
 }
 
+// --- 1b. newly-staged proposal notice ----------------------------------------
+// The background review stages proposals MID-session, but they were only ever
+// announced in the SessionStart block — so anything staged after boot stayed
+// invisible until the next session, and staged condenses sat unapplied while the
+// over-cap memory kept growing. This surfaces each new proposal exactly once.
+// LLM-free (two small JSON reads), and silent when nothing is new.
+if (cfg.review?.enabled !== false) {
+  const notice = (runNous(["--pending-notice"], "", cwd, 4000) || "").trim();
+  if (notice) blocks.push(notice);
+}
+
 // --- 2. legacy in-context review nudge (mode:"nudge" only) --------------------
 const review = cfg.review;
 if (review.enabled !== false && review.mode === "nudge" && review.everyNTurns > 0) {

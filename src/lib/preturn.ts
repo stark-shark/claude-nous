@@ -59,6 +59,30 @@ interface PreturnHit {
   source: string;
   summary: string | null;
   ended: string | null;
+  content: string | null;
+}
+
+// How many of the prompt's salient terms actually appear in a hit's own text.
+// Substring matching mirrors FTS prefix behavior closely enough here and costs
+// nothing — it runs over at most the ~60 candidate rows already in memory.
+export function termCoverage(text: string, terms: string[]): number {
+  const hay = (text || "").toLowerCase();
+  let n = 0;
+  for (const t of terms) if (t && hay.includes(t)) n++;
+  return n;
+}
+
+// Long prompts carry a lot of incidental vocabulary, so a pure fraction scales
+// the requirement past what any genuinely related session would share (a
+// 12-term prompt would demand 6 matches at 0.5). Cap the requirement: 4 distinct
+// term matches is strong evidence of relevance regardless of prompt length.
+export const MAX_COVERAGE_FLOOR = 4;
+
+// Minimum distinct terms a loose (OR) hit must contain to be worth injecting.
+export function coverageFloor(termCount: number, minTermCoverage: number): number {
+  if (!minTermCoverage || minTermCoverage <= 0) return 0;
+  const scaled = Math.max(2, Math.ceil(termCount * minTermCoverage));
+  return Math.min(termCount, scaled, MAX_COVERAGE_FLOOR);
 }
 
 function clip(s: string, max: number): string {
@@ -66,19 +90,48 @@ function clip(s: string, max: number): string {
   return one.length > max ? one.slice(0, max - 1) + "…" : one;
 }
 
-function queryHits(db: Db, match: string, excludeSession: string): PreturnHit[] {
+// Case-insensitive substring match of a session's project hash against the
+// configured exclude patterns.
+export function isExcludedProject(project: string, patterns: string[]): boolean {
+  if (!patterns || patterns.length === 0) return false;
+  const p = (project || "").toLowerCase();
+  return patterns.some((pat) => {
+    const needle = (pat || "").trim().toLowerCase();
+    return needle.length > 0 && p.includes(needle);
+  });
+}
+
+// Coverage checking only needs enough text to spot the salient terms, and
+// messages.content is uncapped at insert (a pasted file or tool dump can be
+// hundreds of KB). node:sqlite is synchronous and this runs on every prompt, so
+// the column is both OPTIONAL and truncated in SQL rather than in JS.
+const COVERAGE_CONTENT_CHARS = 4000;
+
+function queryHits(
+  db: Db,
+  match: string,
+  excludeSession: string,
+  excludeProjects: string[] = [],
+  withContent = false
+): PreturnHit[] {
   try {
     const rows = db.raw
       .prepare(
         "SELECT f.message_id AS mid, f.session_id AS sid, m.project AS project, m.ts AS ts, " +
           "snippet(messages_fts, 0, '', '', '…', 10) AS snip, bm25(messages_fts) AS rank, " +
-          "COALESCE(s.source,'interactive') AS source, s.summary AS summary, s.ended AS ended " +
+          "COALESCE(s.source,'interactive') AS source, s.summary AS summary, s.ended AS ended, " +
+          (withContent ? `substr(m.content,1,${COVERAGE_CONTENT_CHARS}) AS content ` : "'' AS content ") +
           "FROM messages_fts f JOIN messages m ON m.id = f.message_id " +
           "LEFT JOIN sessions s ON s.session_id = f.session_id " +
           "WHERE messages_fts MATCH ? ORDER BY rank LIMIT 60"
       )
       .all(match) as unknown as PreturnHit[];
-    return rows.filter((r) => !HIDDEN_SOURCES.has(r.source) && r.sid !== excludeSession);
+    return rows.filter(
+      (r) =>
+        !HIDDEN_SOURCES.has(r.source) &&
+        r.sid !== excludeSession &&
+        !isExcludedProject(r.project, excludeProjects)
+    );
   } catch {
     return [];
   }
@@ -98,8 +151,9 @@ export function preturnRecall(
   // Precision first: implicit-AND over the salient terms (a single term IS the
   // strict query). Recall fallback: OR — gated by preturn.looseFallback for
   // users who find loose matches noisy.
+  const excluded = config.preturn.excludeProjects ?? [];
   const strict = sanitizeFtsQuery(terms.join(" "));
-  let hits: PreturnHit[] = strict ? queryHits(db, strict, excludeSession) : [];
+  let hits: PreturnHit[] = strict ? queryHits(db, strict, excludeSession, excluded) : [];
   let fallback = false;
   if (hits.length === 0 && terms.length > 1 && config.preturn.looseFallback) {
     const orMatch = terms
@@ -107,7 +161,16 @@ export function preturnRecall(
       .filter(Boolean)
       .join(" OR ");
     if (!orMatch) return "";
-    hits = queryHits(db, orMatch, excludeSession);
+    // Only this path reads `content`, so only this path pays to fetch it.
+    hits = queryHits(db, orMatch, excludeSession, excluded, true);
+    // Require real term overlap. Without this an OR over many terms matches on a
+    // single common word, which is how unrelated sessions got injected.
+    const floor = coverageFloor(terms.length, config.preturn.minTermCoverage);
+    if (floor > 0) {
+      hits = hits.filter(
+        (h) => termCoverage(`${h.content ?? ""} ${h.summary ?? ""}`, terms) >= floor
+      );
+    }
     fallback = true;
   }
   if (hits.length === 0) return "";

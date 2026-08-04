@@ -156,4 +156,39 @@ describe("handleSave", () => {
     expect(result.isError).toBe(true);
     expect(result.text).toContain("security scan");
   });
+
+  // A usr memory named anything but exactly 'user'/'profile' becomes an ordinary
+  // project memory that is never injected at session start. That happened to a
+  // real profile ('user-profile') and nothing signalled it, so warn at save time.
+  it("warns when a usr memory misses the reserved profile name", () => {
+    const result = handleSave(
+      { name: "User Profile", type: "usr", description: "d", content: "$cs -> midwest" },
+      tmpDir,
+      DEFAULT_CONFIG
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.warnings.some((w) => w.includes("NOT be injected"))).toBe(true);
+    // It really did land as an ordinary project-scoped memory, not user.md.
+    expect(fs.existsSync(path.join(tmpDir, "user.md"))).toBe(false);
+  });
+
+  it("does not warn for the canonical profile name", () => {
+    const cfg = { ...DEFAULT_CONFIG, userMemory: { ...DEFAULT_CONFIG.userMemory, dir: undefined } };
+    const result = handleSave(
+      { name: "user", type: "usr", description: "d", content: "$cs -> midwest" },
+      tmpDir,
+      cfg
+    );
+    expect(result.warnings.some((w) => w.includes("NOT be injected"))).toBe(false);
+    expect(fs.existsSync(path.join(tmpDir, "user.md"))).toBe(true);
+  });
+
+  it("does not warn for an unrelated usr memory name", () => {
+    const result = handleSave(
+      { name: "Timezone Preference", type: "usr", description: "d", content: "tz -> CST" },
+      tmpDir,
+      DEFAULT_CONFIG
+    );
+    expect(result.warnings.some((w) => w.includes("NOT be injected"))).toBe(false);
+  });
 });

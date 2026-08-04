@@ -4,7 +4,7 @@ import type { NousConfig } from "./config.js";
 import type { MemoryDirEntry } from "./memory-dir.js";
 import { parseHeader, replaceHeader, stripHeader, type MemoryState } from "./parser.js";
 import { capFor, measureCap } from "./caps.js";
-import { removeIndexEntry } from "./index-manager.js";
+import { archiveIndexEntry, ARCHIVE_FILENAME } from "./index-manager.js";
 import { writeFileAtomic } from "./atomic.js";
 
 // Auto-apply low-risk curation scan — the "occasional scan" that decides what's
@@ -18,6 +18,7 @@ export interface CurateReport {
   toArchived: string[];
   overCap: string[]; // escalated: needs model consolidation, not auto-fixed
   duplicates: string[]; // escalated
+  indexTiered: string[]; // index pointer moved to the cold tier; memory untouched
 }
 
 function ageDays(updated: string | undefined, now: number): number | null {
@@ -38,6 +39,7 @@ export function runScan(
     toArchived: [],
     overCap: [],
     duplicates: [],
+    indexTiered: [],
   };
 
   const { staleDays, staleMinAccess } = config.healthChecks;
@@ -66,6 +68,37 @@ export function runScan(
       const age = ageDays(header.updated, now);
       const current: MemoryState = header.state ?? "active";
 
+      // Age-based INDEX tiering. Distinct from the lifecycle transitions below:
+      // the memory stays active, only its index pointer moves to the cold tier,
+      // so the injected index reflects current work. This lives in the scan
+      // rather than in nous_save because the scan already reads every memory
+      // exactly once per session — doing it per-save would force a frontmatter
+      // sweep of the whole index on every write.
+      if (
+        config.indexArchiveAfterDays > 0 &&
+        header.type !== "usr" &&
+        f !== config.userMemory.filename &&
+        current !== "archived" &&
+        age !== null &&
+        age > config.indexArchiveAfterDays &&
+        access < config.indexArchiveMinAccess
+      ) {
+        try {
+          if (
+            archiveIndexEntry(
+              path.join(memoryDir, config.indexFile),
+              f,
+              `untouched > ${config.indexArchiveAfterDays}d`,
+              now
+            )
+          ) {
+            report.indexTiered.push(header.name);
+          }
+        } catch {
+          /* best effort — never fail the scan over the index */
+        }
+      }
+
       // Escalate over-cap files (e.g. a 17KB project memory) — consolidation
       // needs the model; the scan won't silently destroy content.
       const cap = capFor(header.type, f, config);
@@ -82,12 +115,20 @@ export function runScan(
         else seenBodies.set(key, header.name);
       }
 
-      // Lifecycle transitions (only when enabled). The always-loaded user
-      // profile is never demoted. Frequently-accessed memories are never
-      // demoted regardless of age.
+      // Lifecycle transitions (only when enabled). Frequently-accessed memories
+      // are never demoted regardless of age.
+      //
+      // NO usr-type memory is ever demoted, not just the one living at the
+      // canonical filename. Checking the filename alone archived a real user
+      // profile that was saved as `user_profile.md` (it missed the reserved
+      // `user`/`profile` name, so it never got the canonical filename). The
+      // failure is self-reinforcing: an archived profile leaves the index, so it
+      // is never loaded, so accessCount stays 0, so it stays archived. Identity
+      // memory is durable by nature and must be exempt by TYPE.
       if (
         !config.scan.autoArchiveStale ||
         f === config.userMemory.filename ||
+        header.type === "usr" ||
         age === null ||
         access >= staleMinAccess
       ) {
@@ -115,9 +156,16 @@ export function runScan(
         if (next === "archived") {
           report.toArchived.push(header.name);
           // Archived memories leave the hot index so they drop out of context,
-          // but remain findable via nous_search.
+          // but remain findable via nous_search. The pointer MOVES to the cold
+          // tier rather than being deleted — a deleted line left no trace that
+          // the memory existed at all.
           try {
-            removeIndexEntry(path.join(memoryDir, config.indexFile), f);
+            archiveIndexEntry(
+              path.join(memoryDir, config.indexFile),
+              f,
+              `memory archived (stale > ${archiveDays}d)`,
+              now
+            );
           } catch {
             /* best effort */
           }
@@ -134,13 +182,18 @@ export function formatReport(report: CurateReport): string {
     report.toStale.length === 0 &&
     report.toArchived.length === 0 &&
     report.overCap.length === 0 &&
-    report.duplicates.length === 0
+    report.duplicates.length === 0 &&
+    report.indexTiered.length === 0
   ) {
     return `Nous scan: ${report.scanned} memories, all healthy.`;
   }
   const lines = [`Nous scan: ${report.scanned} memories`];
   if (report.toArchived.length)
     lines.push(`  archived ${report.toArchived.length}: ${report.toArchived.join(", ")}`);
+  if (report.indexTiered.length)
+    lines.push(
+      `  index-tiered ${report.indexTiered.length} (memory kept, pointer -> ${ARCHIVE_FILENAME}): ${report.indexTiered.join(", ")}`
+    );
   if (report.toStale.length)
     lines.push(`  marked stale ${report.toStale.length}: ${report.toStale.join(", ")}`);
   if (report.overCap.length)

@@ -4,6 +4,26 @@ export interface NousConfig {
   maintainIndex: boolean;
   indexFile: string;
   indexMaxLines: number;
+  // The index is injected at session start, so its real constraint is BYTES, not
+  // entry count: a 243-entry index sat under indexMaxLines:400 yet still blew the
+  // context budget and was silently truncated at load (30.7KB observed), which
+  // quietly hid most of the index. Overflow rotates into MEMORY_ARCHIVE.md the
+  // same way entry-count overflow does. 0 = unlimited.
+  indexMaxBytes: number;
+  // Hard cap on a single index line's description. Long one-liners are what push
+  // the index over budget (409 chars observed); truncated with an ellipsis.
+  // 0 = unlimited.
+  indexMaxEntryChars: number;
+  // Age-based index tiering. An indexed entry whose memory has gone untouched
+  // longer than this — and whose accessCount is below indexArchiveMinAccess —
+  // moves to MEMORY_ARCHIVE.md even when the index is within budget, so the
+  // injected index reflects CURRENT work instead of everything ever recorded.
+  // Rotation is coldest-first (access count, then age) rather than by line
+  // position, which only ever approximated recency. 0 = disabled.
+  indexArchiveAfterDays: number;
+  // An entry loaded at least this many times is never age-tiered: repeated use
+  // is the strongest signal a memory still matters, whenever it was written.
+  indexArchiveMinAccess: number;
   registryFile: string;
   notationEnforcement: "strict" | "warn" | "off";
   headerFields: {
@@ -69,8 +89,17 @@ export interface NousConfig {
     summarize: "auto" | "nudge" | "off";
     minTurns: number;          // skip summarizing trivially short sessions
     haikuModel: string;
-    maxTranscriptChars: number; // whole-transcript cap for the summarizer input
+    maxTranscriptChars: number; // per-CHUNK cap for the summarizer input
     perTurnCap: number;         // a single turn longer than this is truncated first
+    // Long sessions exceed maxTranscriptChars many times over. Taking only the
+    // tail made the summary describe the END of a 1365-turn session and nothing
+    // else, and over-truncation was the observed cause of summarizer JSON parse
+    // failures. Instead the transcript is split into whole-turn chunks, each
+    // summarized, then reduced into one summary. This bounds that fan-out.
+    maxSummaryChunks: number;
+    // Retry the summarizer once when its reply doesn't parse as JSON, before
+    // falling back to the "[summarization failed]" placeholder.
+    parseRetries: number;
     redact: boolean;            // strip secrets/PII before FTS + injection
     redactExtra: string[];      // user regex additions
   };
@@ -83,9 +112,21 @@ export interface NousConfig {
     maxSessions: number;    // max one-line session reminders injected
     minPromptChars: number; // skip trivial prompts ("yes", "continue")
     // When the strict all-terms match finds nothing, retry with OR (any term).
-    // Set false if the "loose match" reminders feel noisy — strict-only mode
-    // trades recall for precision.
+    // Kept ON: strict AND over ~12 salient terms misses whenever a single
+    // content word is absent from history, so strict-only leaves pre-turn recall
+    // almost always empty. The noise came from OR ACCEPTING A ONE-TERM MATCH —
+    // bounded by minTermCoverage below rather than by disabling the fallback.
     looseFallback: boolean;
+    // Minimum fraction (0..1) of the prompt's salient terms a loose hit must
+    // actually contain, floored at 2 terms. An OR match on a single common term
+    // is what surfaced unrelated sessions; requiring real overlap keeps the
+    // recall benefit without the junk. 0 = accept any OR match (old behavior).
+    minTermCoverage: number;
+    // Substring patterns matched against a session's project hash; matching
+    // sessions are never injected as pre-turn reminders (they stay searchable).
+    // Sessions run from inside a plugin/tooling checkout are ABOUT the tooling,
+    // not about the user's work, and they crowd out real hits.
+    excludeProjects: string[];
   };
   // Recall ladder tuning.
   ladder: {
@@ -117,6 +158,10 @@ export const DEFAULT_CONFIG: NousConfig = {
   maintainIndex: true,
   indexFile: "MEMORY.md",
   indexMaxLines: 200,
+  indexMaxBytes: 12000,
+  indexMaxEntryChars: 200,
+  indexArchiveAfterDays: 90,
+  indexArchiveMinAccess: 3,
   registryFile: "REGISTRY.md",
   notationEnforcement: "warn",
   headerFields: {
@@ -161,8 +206,14 @@ export const DEFAULT_CONFIG: NousConfig = {
     summarize: "auto",
     minTurns: 3,
     haikuModel: "claude-haiku-4-5",
-    maxTranscriptChars: 60000,
+    // ~30k tokens — a small fraction of Haiku's context, but 4x the old 60000.
+    // The old value was so conservative that even a mid-size session (217 turns)
+    // split into 4 chunks, paying per-call overhead and a reduce step for no
+    // reason. Bigger chunks = fewer calls over the same transcript.
+    maxTranscriptChars: 120000,
     perTurnCap: 3000,
+    maxSummaryChunks: 6,
+    parseRetries: 1,
     redact: true,
     redactExtra: [],
   },
@@ -171,6 +222,8 @@ export const DEFAULT_CONFIG: NousConfig = {
     maxSessions: 3,
     minPromptChars: 12,
     looseFallback: true,
+    minTermCoverage: 0.5,
+    excludeProjects: [],
   },
   ladder: {
     expandWindow: 5,

@@ -77,6 +77,18 @@ export function handleSave(
   // gets the special always-loaded slot + its own cap.
   const slug = input.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
   const isUserFile = input.type === "usr" && (slug === "user" || slug === "profile");
+  // The reserved-name match is exact, which is a silent footgun: a usr memory
+  // named "user-profile" / "my profile" becomes an ordinary project memory that
+  // is NEVER injected at session start, with nothing to signal it. A real
+  // profile sat unloaded this way. Say so at save time.
+  if (input.type === "usr" && !isUserFile && /(^|_)(user|profile)(_|$)/.test(slug)) {
+    warnings.push(
+      `Named '${input.name}' — only the exact name 'user' or 'profile' routes to the ` +
+        `always-loaded ${config.userMemory.filename} profile. This saved as an ordinary ` +
+        `project memory and will NOT be injected at session start. Re-save as 'user' if ` +
+        `you meant the canonical profile.`
+    );
+  }
   // Honor an exact filename override for updates (sanitized to a bare basename
   // ending in .md — no path separators / traversal), else derive from the name.
   const safeOverride =
@@ -300,16 +312,28 @@ export function handleSave(
   // Update index (skip the user profile — it lives globally and is always injected)
   if (config.maintainIndex && !isUserFile) {
     const indexPath = path.join(memoryDir, config.indexFile);
-    const { archived } = upsertIndexEntry(
+    const { archived, bytes, overBudget } = upsertIndexEntry(
       indexPath,
       filename,
       input.name,
       input.description,
-      config.indexMaxLines
+      config.indexMaxLines,
+      {
+        maxBytes: config.indexMaxBytes,
+        maxEntryChars: config.indexMaxEntryChars,
+      }
     );
     if (archived > 0) {
       warnings.push(
-        `${config.indexFile} reached indexMaxLines (${config.indexMaxLines} entries); moved ${archived} oldest entr${archived === 1 ? "y" : "ies"} to ${ARCHIVE_FILENAME}. Memory files themselves are untouched — restore an entry by moving its line back, or raise indexMaxLines in nous.config.jsonc.`
+        `${config.indexFile} exceeded its budget (indexMaxLines ${config.indexMaxLines} entries / indexMaxBytes ${config.indexMaxBytes}B); moved ${archived} oldest entr${archived === 1 ? "y" : "ies"} to ${ARCHIVE_FILENAME}. Memory files themselves are untouched — restore an entry by moving its line back, or raise the limits in nous.config.jsonc.`
+      );
+    }
+    // A budget that can't be met by rotation means the index's own prose is too
+    // big. Say it loudly: the alternative is silent truncation at load, where
+    // most of the index stops reaching the model with no signal at all.
+    if (overBudget) {
+      warnings.push(
+        `⚠ ${config.indexFile} is ${bytes}B, over indexMaxBytes (${config.indexMaxBytes}B), and rotation can't fix it — the non-entry prose (headings/notes) is itself over budget. It will likely be TRUNCATED when injected at session start, silently hiding part of your index. Trim the prose or raise indexMaxBytes.`
       );
     }
   }

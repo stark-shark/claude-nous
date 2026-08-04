@@ -36,16 +36,52 @@ try {
 }
 if (!pending.includes(sessionId)) process.exit(0); // too short / already done
 
-// 3. Build the summarizer prompt from the DB, run Haiku, write result back.
-const prompt = runNous(["--summarize-prompt", sessionId], undefined, cwd, 8000);
-if (!prompt) process.exit(0);
+// 3. Summarize. A session that fits one chunk takes the single-call path — the
+// common case, and exactly as cheap as it has always been. Long sessions are
+// mapped per chunk then reduced, because taking only the tail described the END
+// of a 1365-turn session and nothing else, and over-truncation was what made the
+// summarizer emit unparseable replies.
+const chunkCount = Number((runNous(["--summarize-chunks", sessionId], undefined, cwd, 8000) || "1").trim()) || 1;
 
-const out = runClaude(prompt, cfg.capture.haikuModel);
-if (out) {
-  runNous(["--summarize", sessionId], out, cwd, 8000);
-} else {
-  // CLI unavailable / failed — mark a placeholder so it isn't stuck pending.
+// A JSON reply that doesn't parse gets one retry before the placeholder: a
+// single malformed response used to permanently mark the session failed.
+function writeWithRetry(finalPrompt) {
+  const attempts = 1 + Math.max(0, cfg.capture.parseRetries ?? 1);
+  for (let a = 0; a < attempts; a++) {
+    const out = runClaude(finalPrompt, cfg.capture.haikuModel);
+    if (!out) continue;
+    const res = runNous(["--summarize", sessionId], out, cwd, 8000) || "";
+    if (!res.includes("parse failed")) return true;
+  }
+  // Every attempt failed — record the placeholder so it isn't stuck pending.
   runNous(["--summarize", sessionId], "PARSE_FAIL", cwd, 8000);
+  return false;
+}
+
+if (chunkCount <= 1) {
+  const prompt = runNous(["--summarize-prompt", sessionId], undefined, cwd, 8000);
+  if (!prompt) process.exit(0);
+  writeWithRetry(prompt);
+} else {
+  // Map: one compact prose summary per chunk (cheap — prose, not JSON).
+  const partials = [];
+  for (let i = 0; i < chunkCount; i++) {
+    const cp = runNous(["--summarize-prompt", sessionId, "--chunk", String(i)], undefined, cwd, 8000);
+    if (!cp) continue;
+    const part = runClaude(cp, cfg.capture.haikuModel);
+    if (part && part.trim()) partials.push(part.trim());
+  }
+  if (partials.length === 0) {
+    runNous(["--summarize", sessionId], "PARSE_FAIL", cwd, 8000);
+    process.exit(0);
+  }
+  // Reduce: fold the partials into the one structured summary.
+  const reducePrompt = runNous(["--reduce-prompt"], partials.join("\n---\n"), cwd, 8000);
+  if (!reducePrompt) {
+    runNous(["--summarize", sessionId], "PARSE_FAIL", cwd, 8000);
+    process.exit(0);
+  }
+  writeWithRetry(reducePrompt);
 }
 
 process.exit(0);

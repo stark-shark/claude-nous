@@ -23231,6 +23231,10 @@ var DEFAULT_CONFIG = {
   maintainIndex: true,
   indexFile: "MEMORY.md",
   indexMaxLines: 200,
+  indexMaxBytes: 12e3,
+  indexMaxEntryChars: 200,
+  indexArchiveAfterDays: 90,
+  indexArchiveMinAccess: 3,
   registryFile: "REGISTRY.md",
   notationEnforcement: "warn",
   headerFields: {
@@ -23275,8 +23279,14 @@ var DEFAULT_CONFIG = {
     summarize: "auto",
     minTurns: 3,
     haikuModel: "claude-haiku-4-5",
-    maxTranscriptChars: 6e4,
+    // ~30k tokens — a small fraction of Haiku's context, but 4x the old 60000.
+    // The old value was so conservative that even a mid-size session (217 turns)
+    // split into 4 chunks, paying per-call overhead and a reduce step for no
+    // reason. Bigger chunks = fewer calls over the same transcript.
+    maxTranscriptChars: 12e4,
     perTurnCap: 3e3,
+    maxSummaryChunks: 6,
+    parseRetries: 1,
     redact: true,
     redactExtra: []
   },
@@ -23284,7 +23294,9 @@ var DEFAULT_CONFIG = {
     enabled: true,
     maxSessions: 3,
     minPromptChars: 12,
-    looseFallback: true
+    looseFallback: true,
+    minTermCoverage: 0.5,
+    excludeProjects: []
   },
   ladder: {
     expandWindow: 5,
@@ -23981,6 +23993,40 @@ function findUnknownEntities(content, registry2) {
 import * as fs5 from "node:fs";
 import * as path3 from "node:path";
 var ARCHIVE_FILENAME = "MEMORY_ARCHIVE.md";
+function readEntryMeta(memoryDir, filename, now = Date.now()) {
+  const empty = { filename, accessCount: 0, updated: "", ageDays: null };
+  let header;
+  try {
+    header = parseHeader(fs5.readFileSync(path3.join(memoryDir, filename), "utf-8"));
+  } catch {
+    return empty;
+  }
+  if (!header) return empty;
+  const updated = header.updated ?? "";
+  const t = updated ? new Date(updated).getTime() : NaN;
+  return {
+    filename,
+    accessCount: header.accessCount ?? 0,
+    updated,
+    ageDays: Number.isNaN(t) ? null : (now - t) / (24 * 60 * 60 * 1e3)
+  };
+}
+function coldestFirst(metas) {
+  return [...metas].sort((a, b) => {
+    if (a.accessCount !== b.accessCount) return a.accessCount - b.accessCount;
+    const aAge = a.ageDays ?? Number.POSITIVE_INFINITY;
+    const bAge = b.ageDays ?? Number.POSITIVE_INFINITY;
+    return bAge - aAge;
+  });
+}
+var META_SUFFIX_REGEX = /\s*<!--\s*(?:rotated|backfilled)[^>]*-->\s*$/;
+function stripMetaSuffix(line) {
+  return line.replace(META_SUFFIX_REGEX, "");
+}
+function metaSuffix(m, reason) {
+  const last = m.updated || "unknown";
+  return `  <!-- rotated: ${reason}; used: ${m.accessCount}; updated: ${last} -->`;
+}
 var ENTRY_REGEX = /^-\s+\[(.+?)\]\((.+?)\)\s*[—-]\s*(.+)$/;
 function collapseBlankRuns(lines) {
   const out = [];
@@ -24001,8 +24047,13 @@ function appendToArchive(archivePath, entryLines) {
     existing = [
       "# Memory Index Archive",
       "",
-      "Entries rotated out of the index when indexMaxLines was exceeded.",
-      "Memory files are untouched \u2014 move a line back to the index to re-surface it.",
+      "The cold tier of the memory index. Entries land here when the index exceeds",
+      "its budget (indexMaxLines / indexMaxBytes) or when a memory goes untouched",
+      "past indexArchiveAfterDays \u2014 coldest first, by access count then age.",
+      "",
+      "This file is NOT injected at session start, so it costs no context. Memory",
+      "files themselves are untouched and stay searchable via nous_search; move a",
+      "line back into the index to re-surface it (drop the trailing HTML comment).",
       ""
     ];
   }
@@ -24014,14 +24065,19 @@ function appendToArchive(archivePath, entryLines) {
   }
   writeFileAtomic(archivePath, [...existing, ...entryLines].join("\n") + "\n");
 }
-function upsertIndexEntry(indexPath, filename, name, description, maxEntries) {
+function clipDescription(description, maxEntryChars) {
+  const one = (description || "").replace(/\s+/g, " ").trim();
+  if (!maxEntryChars || maxEntryChars <= 0 || one.length <= maxEntryChars) return one;
+  return one.slice(0, Math.max(1, maxEntryChars - 1)).trimEnd() + "\u2026";
+}
+function upsertIndexEntry(indexPath, filename, name, description, maxEntries, budget = {}) {
   let lines = [];
   if (fs5.existsSync(indexPath)) {
     lines = fs5.readFileSync(indexPath, "utf-8").split("\n");
   } else {
     lines = ["# Memory Index", ""];
   }
-  const newEntry = `- [${name}](${filename}) \u2014 ${description}`;
+  const newEntry = `- [${name}](${filename}) \u2014 ${clipDescription(description, budget.maxEntryChars)}`;
   let found = false;
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].includes(`(${filename})`)) {
@@ -24034,28 +24090,88 @@ function upsertIndexEntry(indexPath, filename, name, description, maxEntries) {
     lines.push(newEntry);
   }
   lines = collapseBlankRuns(lines);
+  const memoryDir = path3.dirname(indexPath);
+  const archivePath = path3.join(memoryDir, ARCHIVE_FILENAME);
+  const now = budget.now ?? Date.now();
   let archived = 0;
-  const entryIndexes = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (ENTRY_REGEX.test(lines[i].trim())) entryIndexes.push(i);
+  const candidateLines = () => {
+    const out2 = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].trim().match(ENTRY_REGEX);
+      if (m && m[2] !== filename) out2.push({ i, file: m[2] });
+    }
+    return out2;
+  };
+  const metaCache = /* @__PURE__ */ new Map();
+  const metaFor = (file2) => {
+    let m = metaCache.get(file2);
+    if (!m) {
+      m = readEntryMeta(memoryDir, file2, now);
+      metaCache.set(file2, m);
+    }
+    return m;
+  };
+  const uniqueCandidates = () => {
+    const seen = /* @__PURE__ */ new Set();
+    const out2 = [];
+    for (const { file: file2 } of candidateLines()) {
+      if (seen.has(file2)) continue;
+      seen.add(file2);
+      out2.push(metaFor(file2));
+    }
+    return out2;
+  };
+  const archiveEntries = (metas, reason) => {
+    const targets = new Set(metas.map((m) => m.filename));
+    const drop = candidateLines().filter((c) => targets.has(c.file));
+    if (drop.length === 0) return;
+    const dropIdx = new Set(drop.map((c) => c.i));
+    const archivedLines = drop.sort((a, b) => a.i - b.i).map((c) => stripMetaSuffix(lines[c.i]) + metaSuffix(metaFor(c.file), reason));
+    lines = collapseBlankRuns(lines.filter((_, i) => !dropIdx.has(i)));
+    archived += archivedLines.length;
+    appendToArchive(archivePath, archivedLines);
+  };
+  const countEntries = () => lines.reduce((n, l) => ENTRY_REGEX.test(l.trim()) ? n + 1 : n, 0);
+  const overflow = countEntries() - maxEntries;
+  if (overflow > 0) {
+    archiveEntries(
+      coldestFirst(uniqueCandidates()).slice(0, overflow),
+      `over indexMaxLines (${maxEntries})`
+    );
   }
-  if (entryIndexes.length > maxEntries) {
-    archived = entryIndexes.length - maxEntries;
-    const toArchive = new Set(entryIndexes.slice(0, archived));
-    const archivedLines = lines.filter((_, i) => toArchive.has(i));
-    lines = collapseBlankRuns(lines.filter((_, i) => !toArchive.has(i)));
-    appendToArchive(path3.join(path3.dirname(indexPath), ARCHIVE_FILENAME), archivedLines);
+  const maxBytes = budget.maxBytes ?? 0;
+  const sizeNow = () => Buffer.byteLength(lines.join("\n") + "\n", "utf8");
+  if (maxBytes > 0 && sizeNow() > maxBytes) {
+    let queue = coldestFirst(uniqueCandidates());
+    while (sizeNow() > maxBytes) {
+      const next = queue.shift();
+      if (!next) break;
+      archiveEntries([next], `over indexMaxBytes (${maxBytes})`);
+      const live = new Set(candidateLines().map((c) => c.file));
+      queue = queue.filter((m) => live.has(m.filename));
+    }
   }
-  writeFileAtomic(indexPath, lines.join("\n") + "\n");
-  return { archived };
+  const out = lines.join("\n") + "\n";
+  const bytes = Buffer.byteLength(out, "utf8");
+  writeFileAtomic(indexPath, out);
+  return { archived, bytes, overBudget: maxBytes > 0 && bytes > maxBytes };
 }
-function removeIndexEntry(indexPath, filename) {
-  if (!fs5.existsSync(indexPath)) return;
+function archiveIndexEntry(indexPath, filename, reason, now = Date.now()) {
+  if (!fs5.existsSync(indexPath)) return false;
   const lines = fs5.readFileSync(indexPath, "utf-8").split("\n");
-  const filtered = collapseBlankRuns(
-    lines.filter((line) => !line.includes(`(${filename})`))
+  const i = lines.findIndex((l) => {
+    const m = l.trim().match(ENTRY_REGEX);
+    return m !== null && m[2] === filename;
+  });
+  if (i === -1) return false;
+  const memoryDir = path3.dirname(indexPath);
+  const meta3 = readEntryMeta(memoryDir, filename, now);
+  appendToArchive(path3.join(memoryDir, ARCHIVE_FILENAME), [lines[i] + metaSuffix(meta3, reason)]);
+  writeFileAtomic(
+    indexPath,
+    collapseBlankRuns(lines.filter((_, j) => j !== i)).join("\n") + "\n"
   );
-  writeFileAtomic(indexPath, filtered.join("\n") + "\n");
+  return true;
 }
 
 // src/lib/links.ts
@@ -24383,6 +24499,49 @@ function getProposal(id) {
 }
 function clearProposal(id) {
   writePending(readPending().filter((p) => p.id !== id));
+  unmarkSurfaced(id);
+}
+function surfacedPath() {
+  return path6.join(stateDir(), "surfaced.json");
+}
+function readSurfaced() {
+  try {
+    const v = JSON.parse(fs8.readFileSync(surfacedPath(), "utf8"));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+function writeSurfaced(ids) {
+  try {
+    fs8.mkdirSync(stateDir(), { recursive: true });
+    writeFileAtomic(surfacedPath(), JSON.stringify(ids, null, 2));
+  } catch {
+  }
+}
+function unsurfacedProposals() {
+  const seen = new Set(readSurfaced());
+  return readPending().filter((p) => !seen.has(p.id));
+}
+function markSurfaced(ids) {
+  if (ids.length === 0) return;
+  const live = new Set(readPending().map((p) => p.id));
+  const merged = [.../* @__PURE__ */ new Set([...readSurfaced(), ...ids])].filter((id) => live.has(id));
+  writeSurfaced(merged);
+}
+function unmarkSurfaced(id) {
+  const cur = readSurfaced();
+  if (cur.includes(id)) writeSurfaced(cur.filter((x) => x !== id));
+}
+function applyToolFor(kind) {
+  switch (kind) {
+    case "memory":
+      return 'nous_maintain action:"apply"';
+    case "rules":
+      return "nous_rules";
+    case "skill":
+      return "nous_skill";
+  }
 }
 function hashInt(s) {
   let h = 0;
@@ -24443,6 +24602,11 @@ function handleSave(input, memoryDir, config3, opts = {}) {
   const warnings = [];
   const slug = input.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
   const isUserFile = input.type === "usr" && (slug === "user" || slug === "profile");
+  if (input.type === "usr" && !isUserFile && /(^|_)(user|profile)(_|$)/.test(slug)) {
+    warnings.push(
+      `Named '${input.name}' \u2014 only the exact name 'user' or 'profile' routes to the always-loaded ${config3.userMemory.filename} profile. This saved as an ordinary project memory and will NOT be injected at session start. Re-save as 'user' if you meant the canonical profile.`
+    );
+  }
   const safeOverride = input.file && /^[A-Za-z0-9._-]+\.md$/.test(input.file) && !input.file.includes("..") ? input.file : void 0;
   const filename = isUserFile ? config3.userMemory.filename : safeOverride ?? nameToFilename(input.name, input.type);
   const targetDir = isUserFile && config3.userMemory.dir ? config3.userMemory.dir : memoryDir;
@@ -24611,16 +24775,25 @@ ${input.content}
   ensureDecoderFile(memoryDir);
   if (config3.maintainIndex && !isUserFile) {
     const indexPath = path7.join(memoryDir, config3.indexFile);
-    const { archived } = upsertIndexEntry(
+    const { archived, bytes, overBudget } = upsertIndexEntry(
       indexPath,
       filename,
       input.name,
       input.description,
-      config3.indexMaxLines
+      config3.indexMaxLines,
+      {
+        maxBytes: config3.indexMaxBytes,
+        maxEntryChars: config3.indexMaxEntryChars
+      }
     );
     if (archived > 0) {
       warnings.push(
-        `${config3.indexFile} reached indexMaxLines (${config3.indexMaxLines} entries); moved ${archived} oldest entr${archived === 1 ? "y" : "ies"} to ${ARCHIVE_FILENAME}. Memory files themselves are untouched \u2014 restore an entry by moving its line back, or raise indexMaxLines in nous.config.jsonc.`
+        `${config3.indexFile} exceeded its budget (indexMaxLines ${config3.indexMaxLines} entries / indexMaxBytes ${config3.indexMaxBytes}B); moved ${archived} oldest entr${archived === 1 ? "y" : "ies"} to ${ARCHIVE_FILENAME}. Memory files themselves are untouched \u2014 restore an entry by moving its line back, or raise the limits in nous.config.jsonc.`
+      );
+    }
+    if (overBudget) {
+      warnings.push(
+        `\u26A0 ${config3.indexFile} is ${bytes}B, over indexMaxBytes (${config3.indexMaxBytes}B), and rotation can't fix it \u2014 the non-entry prose (headings/notes) is itself over budget. It will likely be TRUNCATED when injected at session start, silently hiding part of your index. Trim the prose or raise indexMaxBytes.`
       );
     }
   }
@@ -26372,7 +26545,8 @@ function runScan(memoryDirs, config3, now = Date.now()) {
     toStale: [],
     toArchived: [],
     overCap: [],
-    duplicates: []
+    duplicates: [],
+    indexTiered: []
   };
   const { staleDays, staleMinAccess } = config3.healthChecks;
   const archiveDays = staleDays + config3.scan.archiveAfterStaleDays;
@@ -26395,6 +26569,19 @@ function runScan(memoryDirs, config3, now = Date.now()) {
       const access = header.accessCount ?? 0;
       const age = ageDays(header.updated, now);
       const current = header.state ?? "active";
+      if (config3.indexArchiveAfterDays > 0 && header.type !== "usr" && f !== config3.userMemory.filename && current !== "archived" && age !== null && age > config3.indexArchiveAfterDays && access < config3.indexArchiveMinAccess) {
+        try {
+          if (archiveIndexEntry(
+            path19.join(memoryDir, config3.indexFile),
+            f,
+            `untouched > ${config3.indexArchiveAfterDays}d`,
+            now
+          )) {
+            report.indexTiered.push(header.name);
+          }
+        } catch {
+        }
+      }
       const cap = capFor(header.type, f, config3);
       const usage = measureCap(body.length, cap);
       if (!usage.unlimited && usage.over > 0) {
@@ -26406,7 +26593,7 @@ function runScan(memoryDirs, config3, now = Date.now()) {
         if (prior) report.duplicates.push(`${header.name} == ${prior}`);
         else seenBodies.set(key, header.name);
       }
-      if (!config3.scan.autoArchiveStale || f === config3.userMemory.filename || age === null || access >= staleMinAccess) {
+      if (!config3.scan.autoArchiveStale || f === config3.userMemory.filename || header.type === "usr" || age === null || access >= staleMinAccess) {
         continue;
       }
       let next = null;
@@ -26426,7 +26613,12 @@ function runScan(memoryDirs, config3, now = Date.now()) {
         if (next === "archived") {
           report.toArchived.push(header.name);
           try {
-            removeIndexEntry(path19.join(memoryDir, config3.indexFile), f);
+            archiveIndexEntry(
+              path19.join(memoryDir, config3.indexFile),
+              f,
+              `memory archived (stale > ${archiveDays}d)`,
+              now
+            );
           } catch {
           }
         }
@@ -26436,12 +26628,16 @@ function runScan(memoryDirs, config3, now = Date.now()) {
   return report;
 }
 function formatReport(report) {
-  if (report.toStale.length === 0 && report.toArchived.length === 0 && report.overCap.length === 0 && report.duplicates.length === 0) {
+  if (report.toStale.length === 0 && report.toArchived.length === 0 && report.overCap.length === 0 && report.duplicates.length === 0 && report.indexTiered.length === 0) {
     return `Nous scan: ${report.scanned} memories, all healthy.`;
   }
   const lines = [`Nous scan: ${report.scanned} memories`];
   if (report.toArchived.length)
     lines.push(`  archived ${report.toArchived.length}: ${report.toArchived.join(", ")}`);
+  if (report.indexTiered.length)
+    lines.push(
+      `  index-tiered ${report.indexTiered.length} (memory kept, pointer -> ${ARCHIVE_FILENAME}): ${report.indexTiered.join(", ")}`
+    );
   if (report.toStale.length)
     lines.push(`  marked stale ${report.toStale.length}: ${report.toStale.join(", ")}`);
   if (report.overCap.length)
@@ -26883,6 +27079,51 @@ function buildTranscript(db, sessionId, cfg) {
   }
   return kept.join("\n\n");
 }
+function buildTranscriptChunks(db, sessionId, cfg) {
+  let rows;
+  try {
+    rows = db.raw.prepare("SELECT role, ts, content FROM messages WHERE session_id=? AND role<>'meta' ORDER BY id").all(sessionId);
+  } catch {
+    return [];
+  }
+  if (rows.length === 0) return [];
+  const lines = rows.map(
+    (r) => `${r.role}: ${capTurn(r.content ?? "", cfg.capture.perTurnCap)}`
+  );
+  const limit = Math.max(1, cfg.capture.maxTranscriptChars);
+  const chunks = [];
+  let cur = [];
+  let used = 0;
+  for (const line of lines) {
+    if (cur.length > 0 && used + line.length > limit) {
+      chunks.push(cur.join("\n\n"));
+      cur = [];
+      used = 0;
+    }
+    cur.push(line);
+    used += line.length;
+  }
+  if (cur.length > 0) chunks.push(cur.join("\n\n"));
+  const max = Math.max(1, cfg.capture.maxSummaryChunks);
+  if (chunks.length <= max) return chunks;
+  const picked = [];
+  const denom = max - 1;
+  for (let i = 0; i < max; i++) {
+    const idx = denom === 0 ? chunks.length - 1 : Math.round(i * (chunks.length - 1) / denom);
+    picked.push(chunks[idx]);
+  }
+  return picked;
+}
+function chunkSummarizerPrompt(chunk, i, n) {
+  return `You are summarizing PART ${i + 1} OF ${n} of one long Claude Code session. Reply with at most 120 words of plain prose \u2014 no JSON, no fences, no preamble. Capture what happened in THIS part: what was attempted, what was decided, what broke, what got fixed. Keep file names, identifiers, commands and numbers verbatim. Do not speculate about parts you cannot see.
+
+TRANSCRIPT PART ${i + 1}/${n}:
+${chunk}`;
+}
+function reducerPrompt(partials) {
+  return 'You are producing the final summary of ONE Claude Code session from ordered partial summaries of it. Reply with ONLY a JSON object, no prose, no code fence:\n{"summary": string, "decisions": string[], "open_threads": string[], "keywords": string[]}\n- summary: 2-4 sentences covering the WHOLE session arc, not just the end.\n- decisions: concrete choices made (empty array if none).\n- open_threads: unfinished work / next steps (empty array if none).\n- keywords: 5-10 search terms someone might use LATER to find this session. Include synonyms, the general topic, and related tech that do NOT appear verbatim above (search is keyword-only \u2014 you are its semantic bridge).\nBe specific: keep file names, identifiers, numbers verbatim.\n\n' + partials.map((p, i) => `PART ${i + 1}:
+${p}`).join("\n\n");
+}
 function summarizerPrompt(transcript) {
   return 'You are summarizing one Claude Code session for a durable memory index. Read the transcript and reply with ONLY a JSON object, no prose, no code fence:\n{"summary": string, "decisions": string[], "open_threads": string[], "keywords": string[]}\n- summary: 2-4 sentences \u2014 what the session was about and what got done.\n- decisions: concrete choices made (empty array if none).\n- open_threads: unfinished work / next steps (empty array if none).\n- keywords: 5-10 search terms someone might use LATER to find this session. Include synonyms, the general topic, and related tech that do NOT appear verbatim in the transcript (search is keyword-only \u2014 you are its semantic bridge).\nBe specific: keep file names, identifiers, numbers verbatim.\n\nTRANSCRIPT:\n' + transcript;
 }
@@ -27175,16 +27416,39 @@ function extractTerms(prompt, max = 12) {
 }
 var HIDDEN_SOURCES2 = /* @__PURE__ */ new Set(["subagent", "tool"]);
 var DEMOTED_SOURCES2 = /* @__PURE__ */ new Set(["cron"]);
+function termCoverage(text, terms) {
+  const hay = (text || "").toLowerCase();
+  let n = 0;
+  for (const t of terms) if (t && hay.includes(t)) n++;
+  return n;
+}
+var MAX_COVERAGE_FLOOR = 4;
+function coverageFloor(termCount, minTermCoverage) {
+  if (!minTermCoverage || minTermCoverage <= 0) return 0;
+  const scaled = Math.max(2, Math.ceil(termCount * minTermCoverage));
+  return Math.min(termCount, scaled, MAX_COVERAGE_FLOOR);
+}
 function clip2(s, max) {
   const one = (s || "").replace(/\s+/g, " ").trim();
   return one.length > max ? one.slice(0, max - 1) + "\u2026" : one;
 }
-function queryHits(db, match, excludeSession) {
+function isExcludedProject(project, patterns) {
+  if (!patterns || patterns.length === 0) return false;
+  const p = (project || "").toLowerCase();
+  return patterns.some((pat) => {
+    const needle = (pat || "").trim().toLowerCase();
+    return needle.length > 0 && p.includes(needle);
+  });
+}
+var COVERAGE_CONTENT_CHARS = 4e3;
+function queryHits(db, match, excludeSession, excludeProjects = [], withContent = false) {
   try {
     const rows = db.raw.prepare(
-      "SELECT f.message_id AS mid, f.session_id AS sid, m.project AS project, m.ts AS ts, snippet(messages_fts, 0, '', '', '\u2026', 10) AS snip, bm25(messages_fts) AS rank, COALESCE(s.source,'interactive') AS source, s.summary AS summary, s.ended AS ended FROM messages_fts f JOIN messages m ON m.id = f.message_id LEFT JOIN sessions s ON s.session_id = f.session_id WHERE messages_fts MATCH ? ORDER BY rank LIMIT 60"
+      "SELECT f.message_id AS mid, f.session_id AS sid, m.project AS project, m.ts AS ts, snippet(messages_fts, 0, '', '', '\u2026', 10) AS snip, bm25(messages_fts) AS rank, COALESCE(s.source,'interactive') AS source, s.summary AS summary, s.ended AS ended, " + (withContent ? `substr(m.content,1,${COVERAGE_CONTENT_CHARS}) AS content ` : "'' AS content ") + "FROM messages_fts f JOIN messages m ON m.id = f.message_id LEFT JOIN sessions s ON s.session_id = f.session_id WHERE messages_fts MATCH ? ORDER BY rank LIMIT 60"
     ).all(match);
-    return rows.filter((r) => !HIDDEN_SOURCES2.has(r.source) && r.sid !== excludeSession);
+    return rows.filter(
+      (r) => !HIDDEN_SOURCES2.has(r.source) && r.sid !== excludeSession && !isExcludedProject(r.project, excludeProjects)
+    );
   } catch {
     return [];
   }
@@ -27193,13 +27457,20 @@ function preturnRecall(db, config3, prompt, excludeSession = "") {
   if (!db.ftsAvailable) return "";
   const terms = extractTerms(prompt);
   if (terms.length === 0) return "";
+  const excluded = config3.preturn.excludeProjects ?? [];
   const strict = sanitizeFtsQuery(terms.join(" "));
-  let hits = strict ? queryHits(db, strict, excludeSession) : [];
+  let hits = strict ? queryHits(db, strict, excludeSession, excluded) : [];
   let fallback = false;
   if (hits.length === 0 && terms.length > 1 && config3.preturn.looseFallback) {
     const orMatch = terms.map((t) => sanitizeFtsQuery(t)).filter(Boolean).join(" OR ");
     if (!orMatch) return "";
-    hits = queryHits(db, orMatch, excludeSession);
+    hits = queryHits(db, orMatch, excludeSession, excluded, true);
+    const floor = coverageFloor(terms.length, config3.preturn.minTermCoverage);
+    if (floor > 0) {
+      hits = hits.filter(
+        (h) => termCoverage(`${h.content ?? ""} ${h.summary ?? ""}`, terms) >= floor
+      );
+    }
     fallback = true;
   }
   if (hits.length === 0) return "";
@@ -27712,14 +27983,49 @@ function buildSessionContext() {
     if (rules) parts.push("**SAVE RULES (nous_rules to edit):**\n" + rules);
   } catch {
   }
+  const firstRun = onboardingHint();
+  if (firstRun) parts.push(firstRun);
   const pend = listProposals();
   if (pend.length) {
-    parts.push(
-      `**NOUS PENDING (${pend.length}):** background review staged proposals \u2014 review with nous_rules/nous_skill:
-` + pend.map((p) => `- [${p.kind}] ${p.id} \u2014 ${p.note}`).join("\n")
-    );
+    parts.push(formatProposalBlock(pend, `NOUS PENDING (${pend.length})`));
+    markSurfaced(pend.map((p) => p.id));
   }
   return parts.join("\n\n");
+}
+function onboardingHint() {
+  try {
+    const hasProfile = fs25.existsSync(path24.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename));
+    let memories = 0;
+    for (const { memoryDir } of readDirs()) {
+      try {
+        for (const f of fs25.readdirSync(memoryDir)) {
+          if (!f.endsWith(".md")) continue;
+          if ([config2.indexFile, config2.registryFile, ARCHIVE_FILENAME, "NOUS_NOTATION.md", "RECALL_NOTATION.md", config2.userMemory.filename].includes(f))
+            continue;
+          memories++;
+          if (hasProfile) return "";
+        }
+      } catch {
+      }
+    }
+    if (hasProfile && memories > 0) return "";
+    const missing = [];
+    if (!hasProfile) missing.push("no user profile (nothing injected at session start)");
+    if (memories === 0) missing.push("no memories saved yet");
+    const db = getDb();
+    if (db) {
+      const s = dbStats(db);
+      if (s.sessions === 0) missing.push("past conversations not indexed for recall");
+    }
+    if (missing.length === 0) return "";
+    return `**NOUS \u2014 FIRST RUN:** ${missing.join("; ")}. Run \`/nous:init\` to set the memory system up from existing Claude Code history (approval-gated; nothing is written without review).`;
+  } catch {
+    return "";
+  }
+}
+function formatProposalBlock(pend, heading) {
+  return `**${heading}:** background review staged proposals \u2014 apply or dismiss each:
+` + pend.map((p) => `- [${p.kind}] ${p.id} \u2014 ${p.note} \u2192 apply with ${applyToolFor(p.kind)}`).join("\n");
 }
 function argVal(flag) {
   const i = process.argv.indexOf(flag);
@@ -27876,11 +28182,96 @@ async function runCli() {
     process.stdout.write(JSON.stringify(ids) + "\n");
     return true;
   }
+  if (argv.includes("--onboard-state")) {
+    const hash2 = getCurrentProjectHash();
+    const memDir = path24.join(getProjectsRoot(), hash2, "memory");
+    const profilePath = path24.join(GLOBAL_MEMORY_DIR, config2.userMemory.filename);
+    let memories = 0;
+    let foreign = 0;
+    try {
+      for (const f of fs25.readdirSync(memDir)) {
+        if (!f.endsWith(".md")) continue;
+        if ([config2.indexFile, config2.registryFile, ARCHIVE_FILENAME, "NOUS_NOTATION.md", "RECALL_NOTATION.md"].includes(f)) continue;
+        memories++;
+        try {
+          const raw = fs25.readFileSync(path24.join(memDir, f), "utf8");
+          if (!/metadata:[\s\S]*?\bnous:/.test(raw) && !/metadata:[\s\S]*?\brecall:/.test(raw)) foreign++;
+        } catch {
+        }
+      }
+    } catch {
+    }
+    let registryEntries = 0;
+    try {
+      registryEntries = loadRegistry(path24.join(memDir, config2.registryFile)).size;
+    } catch {
+    }
+    const db = getDb();
+    const s = db ? dbStats(db) : null;
+    let transcripts = 0;
+    try {
+      transcripts = fs25.readdirSync(path24.join(getProjectsRoot(), hash2)).filter((f) => f.endsWith(".jsonl")).length;
+    } catch {
+    }
+    const out = {
+      project: hash2,
+      memoryDir: memDir,
+      profile: { path: profilePath, exists: fs25.existsSync(profilePath) },
+      memories,
+      foreignMemories: foreign,
+      indexExists: fs25.existsSync(path24.join(memDir, config2.indexFile)),
+      archiveExists: fs25.existsSync(path24.join(memDir, ARCHIVE_FILENAME)),
+      registryEntries,
+      rulesExist: fs25.existsSync(path24.join(nousDir(), "RULES.md")),
+      configExists: fs25.existsSync(CONFIG_PATH),
+      coldTier: s ? { sessions: s.sessions, unsummarized: s.unsummarized, messages: s.messages, lastIndex: s.lastIndex ?? null, fts5: s.ftsAvailable } : null,
+      transcriptsOnDisk: transcripts,
+      needs: []
+    };
+    if (!out.profile.exists) out.needs.push("profile");
+    if (s && transcripts > 0 && s.sessions === 0) out.needs.push("cold-tier-index");
+    if (s && s.unsummarized > 0) out.needs.push("cold-tier-summaries");
+    if (out.memories === 0) out.needs.push("seed-memories");
+    if (out.registryEntries === 0) out.needs.push("registry");
+    if (out.foreignMemories > 0) out.needs.push("adopt-existing-memories");
+    process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+    return true;
+  }
+  if (argv.includes("--pending-notice")) {
+    const fresh = unsurfacedProposals();
+    if (fresh.length > 0) {
+      process.stdout.write(formatProposalBlock(fresh, `NOUS PENDING \u2014 NEW (${fresh.length})`));
+      markSurfaced(fresh.map((p) => p.id));
+    }
+    return true;
+  }
+  if (argv.includes("--summarize-chunks")) {
+    const db = getDb();
+    const sid = argVal("--summarize-chunks");
+    if (!db || !sid) return true;
+    process.stdout.write(String(buildTranscriptChunks(db, sid, config2).length) + "\n");
+    return true;
+  }
   if (argv.includes("--summarize-prompt")) {
     const db = getDb();
     const sid = argVal("--summarize-prompt");
     if (!db || !sid) return true;
+    const chunkArg = argVal("--chunk");
+    if (chunkArg !== void 0) {
+      const chunks = buildTranscriptChunks(db, sid, config2);
+      const i = Number(chunkArg);
+      if (!Number.isInteger(i) || i < 0 || i >= chunks.length) return true;
+      process.stdout.write(chunkSummarizerPrompt(chunks[i], i, chunks.length));
+      return true;
+    }
     process.stdout.write(summarizerPrompt(buildTranscript(db, sid, config2)));
+    return true;
+  }
+  if (argv.includes("--reduce-prompt")) {
+    const raw = await readStdin();
+    const partials = raw.split(/\n-{3,}\n/).map((s) => s.trim()).filter(Boolean);
+    if (partials.length === 0) return true;
+    process.stdout.write(reducerPrompt(partials));
     return true;
   }
   if (argv.includes("--summarize")) {

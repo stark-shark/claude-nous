@@ -82,6 +82,7 @@ A copy of this cheatsheet is also written to `~/.claude/projects/<project-hash>/
 
 | Command | What it does |
 |---|---|
+| `/nous:init` | **Start here on a fresh install.** Builds the profile, seed memories, shortcodes and cold tier from your existing Claude Code history. Approval-gated; safe to re-run. |
 | `/nous:find <query>` | Recall-ladder search over past sessions, cited by session + date. |
 | `/nous:remember <text>` | Force-save a durable memory now. |
 | `/nous:forget <query>` | Purge a session/query from the cold tier (preview → confirm). |
