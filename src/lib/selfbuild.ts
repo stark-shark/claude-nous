@@ -129,12 +129,24 @@ function writePending(list: Proposal[]): void {
   writeFileAtomic(pendingPath(), JSON.stringify(list, null, 2));
 }
 
+// Staging REPLACES any pending proposal for the same (kind, target) instead of
+// appending a second one.
+//
+// Without this the queue grew without bound: the review re-proposes a condense
+// for an over-cap memory every round, so a memory that stays over cap accrues one
+// duplicate per round forever (7 proposals for 3 memories, observed). Every
+// duplicate also got announced as NEW. Newest wins, because a later proposal is
+// the better-informed one.
 export function addProposal(p: Omit<Proposal, "id" | "created">): Proposal {
   const list = readPending();
+  const superseded = list.filter((x) => x.kind === p.kind && x.target === p.target);
+  const kept = list.filter((x) => !(x.kind === p.kind && x.target === p.target));
   const id = `${p.kind}-${ts()}-${Math.abs(hashInt(p.target + p.note))}`;
   const full: Proposal = { ...p, id, created: new Date().toISOString() };
-  list.push(full);
-  writePending(list);
+  kept.push(full);
+  writePending(kept);
+  // Drop the superseded ids from the surfacing ledger so it can't grow either.
+  for (const s of superseded) unmarkSurfaced(s.id);
   return full;
 }
 

@@ -474,11 +474,12 @@ server.registerTool(
     title: "Maintain Memory",
     description:
       "Self-maintaining memory. action:\"scan\" lists memories at/over their cap (candidates to condense). " +
-      "action:\"list\" shows staged condense proposals from the background review. action:\"apply\" commits a staged condense proposal by id (writes the condensed body via nous_save). " +
-      "Content rewrites are always staged for approval — never silent.",
+      "action:\"list\" shows staged proposals. action:\"apply\" commits a staged condense proposal by id (writes the condensed body via nous_save). " +
+      "action:\"dismiss\" drops a staged proposal by id without applying it — use it for a superseded or wrong proposal, of ANY kind (memory, skill, rules), " +
+      "so a bad proposal never has to be cleared by hand-editing state files.",
     inputSchema: z.object({
-      action: z.enum(["scan", "list", "apply"]),
-      id: z.string().optional().describe("Proposal id (apply)"),
+      action: z.enum(["scan", "list", "apply", "dismiss"]),
+      id: z.string().optional().describe("Proposal id (apply / dismiss)"),
     }),
   },
   async ({ action, id }) => {
@@ -501,6 +502,20 @@ server.registerTool(
       const pend = listProposals("memory");
       const text = pend.length ? pend.map((p) => `- ${p.id} — ${p.note}`).join("\n") : "No staged memory proposals.";
       return { content: [{ type: "text" as const, text }] };
+    }
+    // Dismiss works on ANY kind: this is the only surface for rejecting a
+    // proposal, and without it a superseded or wrong one is stuck in the queue
+    // permanently unless the user hand-edits pending.json.
+    if (action === "dismiss") {
+      if (!id) return { content: [{ type: "text" as const, text: "dismiss requires an id." }], isError: true };
+      const p = getProposal(id);
+      if (!p) return { content: [{ type: "text" as const, text: `No pending proposal '${id}'.` }], isError: true };
+      clearProposal(id);
+      return {
+        content: [
+          { type: "text" as const, text: `Dismissed [${p.kind}] ${id} — ${p.note}\nThe target was not modified.` },
+        ],
+      };
     }
     // apply
     if (!id) return { content: [{ type: "text" as const, text: "apply requires an id." }], isError: true };
@@ -921,6 +936,38 @@ async function runCli(): Promise<boolean> {
     // A silent failure defeats the point of a backup, so an unattended run still
     // reports a missing destination.
     process.stdout.write(formatBackup(report) + "\n");
+    return true;
+  }
+
+  // Inspect / drain the proposal queue without the MCP server — usable from a
+  // script, and from a session whose server predates a given build.
+  if (argv.includes("--proposals")) {
+    const pend = listProposals();
+    process.stdout.write(
+      (pend.length
+        ? pend.map((p) => `${p.id}\t[${p.kind}]\t${p.note}`).join("\n")
+        : "no pending proposals") + "\n"
+    );
+    return true;
+  }
+  if (argv.includes("--dismiss")) {
+    const target = argVal("--dismiss");
+    if (!target) {
+      process.stdout.write("--dismiss requires a proposal id (or 'all')\n");
+      return true;
+    }
+    const pend = listProposals();
+    const doomed = target === "all" ? pend : pend.filter((p) => p.id === target);
+    if (doomed.length === 0) {
+      process.stdout.write(`no pending proposal '${target}'\n`);
+      return true;
+    }
+    for (const p of doomed) clearProposal(p.id);
+    process.stdout.write(
+      `dismissed ${doomed.length} proposal(s); targets not modified:\n` +
+        doomed.map((p) => `  [${p.kind}] ${p.note}`).join("\n") +
+        "\n"
+    );
     return true;
   }
 

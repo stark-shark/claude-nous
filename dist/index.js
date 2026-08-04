@@ -24498,10 +24498,13 @@ function writePending(list) {
 }
 function addProposal(p) {
   const list = readPending();
+  const superseded = list.filter((x) => x.kind === p.kind && x.target === p.target);
+  const kept = list.filter((x) => !(x.kind === p.kind && x.target === p.target));
   const id = `${p.kind}-${ts()}-${Math.abs(hashInt(p.target + p.note))}`;
   const full = { ...p, id, created: (/* @__PURE__ */ new Date()).toISOString() };
-  list.push(full);
-  writePending(list);
+  kept.push(full);
+  writePending(kept);
+  for (const s of superseded) unmarkSurfaced(s.id);
   return full;
 }
 function listProposals(kind) {
@@ -28057,10 +28060,10 @@ server.registerTool(
   "nous_maintain",
   {
     title: "Maintain Memory",
-    description: 'Self-maintaining memory. action:"scan" lists memories at/over their cap (candidates to condense). action:"list" shows staged condense proposals from the background review. action:"apply" commits a staged condense proposal by id (writes the condensed body via nous_save). Content rewrites are always staged for approval \u2014 never silent.',
+    description: 'Self-maintaining memory. action:"scan" lists memories at/over their cap (candidates to condense). action:"list" shows staged proposals. action:"apply" commits a staged condense proposal by id (writes the condensed body via nous_save). action:"dismiss" drops a staged proposal by id without applying it \u2014 use it for a superseded or wrong proposal, of ANY kind (memory, skill, rules), so a bad proposal never has to be cleared by hand-editing state files.',
     inputSchema: object2({
-      action: _enum(["scan", "list", "apply"]),
-      id: string2().optional().describe("Proposal id (apply)")
+      action: _enum(["scan", "list", "apply", "dismiss"]),
+      id: string2().optional().describe("Proposal id (apply / dismiss)")
     })
   },
   async ({ action, id }) => {
@@ -28080,6 +28083,18 @@ ${text}` }] };
       const pend = listProposals("memory");
       const text = pend.length ? pend.map((p) => `- ${p.id} \u2014 ${p.note}`).join("\n") : "No staged memory proposals.";
       return { content: [{ type: "text", text }] };
+    }
+    if (action === "dismiss") {
+      if (!id) return { content: [{ type: "text", text: "dismiss requires an id." }], isError: true };
+      const p = getProposal(id);
+      if (!p) return { content: [{ type: "text", text: `No pending proposal '${id}'.` }], isError: true };
+      clearProposal(id);
+      return {
+        content: [
+          { type: "text", text: `Dismissed [${p.kind}] ${id} \u2014 ${p.note}
+The target was not modified.` }
+        ]
+      };
     }
     if (!id) return { content: [{ type: "text", text: "apply requires an id." }], isError: true };
     const r = applyMemoryProposalById(id);
@@ -28380,6 +28395,33 @@ async function runCli() {
       rulesPath: path25.join(nousDir(), "RULES.md")
     });
     process.stdout.write(formatBackup(report) + "\n");
+    return true;
+  }
+  if (argv.includes("--proposals")) {
+    const pend = listProposals();
+    process.stdout.write(
+      (pend.length ? pend.map((p) => `${p.id}	[${p.kind}]	${p.note}`).join("\n") : "no pending proposals") + "\n"
+    );
+    return true;
+  }
+  if (argv.includes("--dismiss")) {
+    const target = argVal("--dismiss");
+    if (!target) {
+      process.stdout.write("--dismiss requires a proposal id (or 'all')\n");
+      return true;
+    }
+    const pend = listProposals();
+    const doomed = target === "all" ? pend : pend.filter((p) => p.id === target);
+    if (doomed.length === 0) {
+      process.stdout.write(`no pending proposal '${target}'
+`);
+      return true;
+    }
+    for (const p of doomed) clearProposal(p.id);
+    process.stdout.write(
+      `dismissed ${doomed.length} proposal(s); targets not modified:
+` + doomed.map((p) => `  [${p.kind}] ${p.note}`).join("\n") + "\n"
+    );
     return true;
   }
   if (argv.includes("--skill-index")) {

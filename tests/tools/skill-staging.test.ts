@@ -156,4 +156,16 @@ describe.skipIf(!built)("skill proposal staging", () => {
   it("--skill-index is empty (not an error) when no skills exist", () => {
     expect(JSON.parse(run(["--skill-index"]))).toEqual([]);
   });
+
+  // Re-staging the same target must REPLACE, not append. Without this the review
+  // accrued one duplicate per round for any memory that stayed over cap.
+  it("re-staging the same skill replaces the pending proposal", () => {
+    stage([{ kind: "skill", name: "deploy-verification", note: "create v1", payload: GOOD_SKILL }]);
+    stage([
+      { kind: "skill", name: "deploy-verification", note: "patch v2", payload: GOOD_SKILL + "\n## Pitfalls\n- cache\n" },
+    ]);
+    const p = pending().filter((x) => x.kind === "skill");
+    expect(p).toHaveLength(1);
+    expect(p[0].payload).toContain("Pitfalls");
+  });
 });

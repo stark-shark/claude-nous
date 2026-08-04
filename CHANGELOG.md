@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.7
+
+Two queue-management bugs found by inspecting a real pending queue: 7 proposals for 3 memories, and no way to reject any of them.
+
+- **fix(selfbuild):** staging now REPLACES a pending proposal for the same `(kind, target)` instead of appending another. `addProposal` pushed blindly, so the review's per-round condense proposal for a still-over-cap memory accrued one duplicate every round — observed as **7 proposals for 3 memories**, each staged from the unchanged original size (`22132`, `9576`, `11733`), and each announced as NEW. Growth was unbounded for as long as a memory stayed over cap or an apply kept failing. Newest wins, since a later proposal is the better-informed one, and the superseded id is dropped from the surfacing ledger so that can't grow either.
+- **feat(maintain):** `nous_maintain action:"dismiss" id:"…"` rejects a staged proposal without applying it, for **any** kind (memory, skill, rules). There was previously no way to reject one at all — `scan`/`list`/`apply` only — so a superseded or wrong proposal was stuck in the queue permanently unless the user hand-edited `pending.json`.
+- **feat(cli):** `--proposals` lists the queue and `--dismiss <id|all>` drains it, so the queue is manageable from a script, and from a session whose MCP server predates the build that added the tool action.
+
 ## 1.2.6
 
 Memory stops asking permission; skills keep asking. Plus backups, because the store lives somewhere nothing backs up.
