@@ -125,7 +125,11 @@ export function runBackup(
     pruned: [],
   };
   if (!dest) {
-    report.skipped = "no destination configured (set backup.dest or pass one)";
+    // Never invent a location. Where backups land is the user's decision — a
+    // guessed path could write their memory store somewhere they didn't intend
+    // (a synced folder, a repo, a shared drive).
+    report.skipped =
+      "no destination — ask the user where to write backups, then pass --dest <path> or set backup.dest";
     return report;
   }
 

@@ -26171,7 +26171,7 @@ function runBackup(memoryDirs, config3, opts) {
     pruned: []
   };
   if (!dest) {
-    report.skipped = "no destination configured (set backup.dest or pass one)";
+    report.skipped = "no destination \u2014 ask the user where to write backups, then pass --dest <path> or set backup.dest";
     return report;
   }
   const root = path16.join(dest, BACKUP_PREFIX + stamp(now));

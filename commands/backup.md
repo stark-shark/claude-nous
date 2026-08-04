@@ -8,10 +8,12 @@ The store lives under `~/.claude`, which nothing backs up by default — a reins
 
 1. Invoke the `nous` skill.
 
-2. Work out the destination.
-   - If the user named one, use it.
-   - If `backup.dest` is already configured, use that and say so.
-   - Otherwise ask. A synced folder is the useful answer, because it gets the store off the machine — on Windows, `%OneDrive%\Backups\nous`; on macOS, `~/Library/Mobile Documents/com~apple~CloudDocs/nous` or `~/Dropbox/nous`. An external drive or a plain local folder is fine if they prefer no cloud. `~`, `%VAR%` and `$VAR` are all expanded, so prefer the portable form (`%OneDrive%/...`) over a hardcoded absolute path.
+2. **The destination is the USER's choice. Never pick one for them.**
+   - If they passed a path with the command (`/nous:backup D:\Backups\nous`), use exactly that.
+   - Otherwise, if `backup.dest` is already configured, use it and say which path you're using, so they can redirect it.
+   - Otherwise **ASK, and WAIT for their answer.** Do not choose a destination, do not default to one, and do not run the backup until they have named a path. This is their data and their disk — where it gets written is not your call.
+   - Only if they ask for suggestions, offer examples: a synced folder gets the store off the machine (`%OneDrive%\Backups\nous` on Windows; `~/Dropbox/nous` or `~/Library/Mobile Documents/com~apple~CloudDocs/nous` on macOS), and an external drive or plain local folder is equally fine if they'd rather not use cloud sync. Present these as options to pick from, never as a decision you've made. Mention that `~`, `%VAR%` and `$VAR` are expanded, so a portable form like `%OneDrive%/...` survives a machine change better than a hardcoded absolute path.
+   - Echo the resolved absolute path back before writing, so a typo or a wrong drive is caught before files land there.
 
 3. Run it:
    `node "$CLAUDE_PLUGIN_ROOT/dist/index.js" --backup --dest "<path>"`
@@ -24,7 +26,7 @@ The store lives under `~/.claude`, which nothing backs up by default — a reins
 
    Two layers on purpose: the JSON restores cleanly, and the raw files survive even if the plugin is gone or the export format changes.
 
-4. Offer to make it automatic. Write these to `~/.claude/nous/nous.config.jsonc` (create it if absent, and preserve any existing keys):
+4. Offer to make it automatic — and only write the config if they say yes. Enabling a recurring write to a folder (especially a synced one) is the user's decision, not a sensible default you apply on their behalf. Write these to `~/.claude/nous/nous.config.jsonc` (create it if absent, and preserve any existing keys), substituting the path THEY chose:
    ```jsonc
    {
      "backup": {

@@ -81,6 +81,7 @@ describe("backup", () => {
   it("skips with a reason instead of inventing a destination", () => {
     const r = runBackup(dirs(), cfg({ dest: "" }), { writeExport: writeExportStub(1) });
     expect(r.skipped).toContain("no destination");
+    expect(r.skipped).toContain("ask the user");
     expect(formatBackup(r)).toContain("skipped");
   });
 
