@@ -816,11 +816,38 @@ async function runCli(): Promise<boolean> {
         continue;
       }
 
+      // A memory proposal is applied by nous_maintain, which JSON.parses the
+      // payload into a nous_save spec. The background review used to stage a
+      // RAW body string here, so every review-proposed memory failed at apply
+      // time with "payload is not valid JSON". Build the spec when the caller
+      // supplies the fields, and reject anything that can't form one.
+      const spec = it as Partial<Proposal> & {
+        name?: string;
+        type?: string;
+        description?: string;
+      };
+      let payload = it.payload;
+      const looksJson = payload.trim().startsWith("{");
+      if (!looksJson) {
+        const type = spec.type ?? "";
+        if (!spec.name || !["fb", "proj", "ref", "usr"].includes(type)) {
+          rejected.push(
+            `${spec.name || "(unnamed)"}: memory needs name + type (fb|proj|ref|usr) to be applicable`
+          );
+          continue;
+        }
+        payload = JSON.stringify({
+          name: spec.name,
+          type,
+          description: spec.description ?? it.note,
+          content: it.payload,
+        });
+      }
       addProposal({
         kind,
-        target: it.target ?? it.name ?? "(unspecified)",
+        target: spec.name ?? it.target ?? "(unspecified)",
         note: it.note,
-        payload: it.payload,
+        payload,
         baseHash: it.baseHash ?? sha(""),
       });
       staged++;

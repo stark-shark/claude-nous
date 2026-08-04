@@ -28165,11 +28165,29 @@ async function runCli() {
         staged++;
         continue;
       }
+      const spec = it;
+      let payload = it.payload;
+      const looksJson = payload.trim().startsWith("{");
+      if (!looksJson) {
+        const type = spec.type ?? "";
+        if (!spec.name || !["fb", "proj", "ref", "usr"].includes(type)) {
+          rejected.push(
+            `${spec.name || "(unnamed)"}: memory needs name + type (fb|proj|ref|usr) to be applicable`
+          );
+          continue;
+        }
+        payload = JSON.stringify({
+          name: spec.name,
+          type,
+          description: spec.description ?? it.note,
+          content: it.payload
+        });
+      }
       addProposal({
         kind,
-        target: it.target ?? it.name ?? "(unspecified)",
+        target: spec.name ?? it.target ?? "(unspecified)",
         note: it.note,
-        payload: it.payload,
+        payload,
         baseHash: it.baseHash ?? sha("")
       });
       staged++;

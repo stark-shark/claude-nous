@@ -89,13 +89,43 @@ describe.skipIf(!built)("skill proposal staging", () => {
 
   it("still stages memory proposals alongside skills in one batch", () => {
     const out = stage([
-      { kind: "memory", note: "+ proj 'x'", payload: "x -> y" },
+      { kind: "memory", name: "X Notes", type: "proj", description: "d", note: "+ proj 'x'", payload: "x -> y" },
       { kind: "skill", name: "deploy-verification", note: "create", payload: GOOD_SKILL },
       { kind: "skill", name: "bad", note: "create", payload: "no frontmatter" },
     ]);
     expect(out).toContain("staged 2");
     expect(out).toContain("rejected 1");
     expect(pending().map((p) => p.kind).sort()).toEqual(["memory", "skill"]);
+  });
+
+  // nous_maintain applies a memory proposal by JSON.parsing its payload into a
+  // nous_save spec. The background review staged a RAW body string, so every
+  // review-proposed memory died at apply time with "payload is not valid JSON".
+  it("builds an applicable JSON spec from a raw memory body", () => {
+    stage([
+      { kind: "memory", name: "FK Cascade", type: "fb", description: "FKs need cascade", note: "+ fb", payload: "fk -> cascade" },
+    ]);
+    const [p] = pending();
+    const spec = JSON.parse(p.payload); // must not throw — this is what apply does
+    expect(spec.name).toBe("FK Cascade");
+    expect(spec.type).toBe("fb");
+    expect(spec.content).toBe("fk -> cascade");
+  });
+
+  it("rejects a memory proposal that could never be applied", () => {
+    // No name/type: nous_maintain would have nothing to save it as.
+    const out = stage([{ kind: "memory", note: "+ something", payload: "raw body" }]);
+    expect(out).toContain("staged 0");
+    expect(out).toContain("needs name + type");
+    expect(pending()).toHaveLength(0);
+  });
+
+  it("passes through a payload that is already a valid JSON spec", () => {
+    // The condense path stages pre-built JSON — it must not be double-wrapped.
+    const inner = JSON.stringify({ name: "Big", type: "proj", description: "d", content: "tightened" });
+    stage([{ kind: "memory", target: "Big", note: "condense Big", payload: inner }]);
+    const [p] = pending();
+    expect(JSON.parse(p.payload).content).toBe("tightened");
   });
 
   it("--skill-index lists authored skills with descriptions for the reviewer", () => {

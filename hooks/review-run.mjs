@@ -57,6 +57,18 @@ const skillList = skills.length
   ? skills.map((s) => `- ${s.name} — ${s.description}`).join("\n")
   : "(none authored yet)";
 
+// The profile payload REPLACES the whole body, so the reviewer has to see the
+// current one to merge into it. Without this a "be less verbose" update would
+// silently wipe every other line of the user's profile.
+let profile = "";
+try {
+  const raw = readFileSync(join(homedir(), ".claude", "nous", "memory", "user.md"), "utf8");
+  const m = raw.match(/^---[\s\S]*?\n---\n?([\s\S]*)$/);
+  profile = (m ? m[1] : raw).trim();
+} catch {
+  profile = "";
+}
+
 // ONE call proposes both memories and skills. Memory captures WHO THE USER IS
 // and the current state of things; a skill captures HOW TO DO THIS CLASS OF
 // TASK for this user. A style/workflow correction belongs in the skill that
@@ -69,21 +81,30 @@ const skillList = skills.length
 // behavior every time it loads.
 const prompt =
   "You review a stretch of a Claude Code session and propose durable updates.\n\n" +
-  "Reply with ONLY a JSON array (no prose, no fence). Two item shapes:\n" +
-  '{"kind":"memory","note":"<one-line diff e.g. + proj \'x\' : ...>","payload":"<memory body in compressed notation>"}\n' +
+  "Reply with ONLY a JSON array (no prose, no fence). Item shapes:\n" +
+  '{"kind":"memory","name":"<short name>","type":"fb|proj|ref|usr","description":"<one line>",' +
+  '"note":"<one-line diff e.g. + proj \'x\' : ...>","payload":"<memory body in compressed notation>"}\n' +
   '{"kind":"skill","name":"<kebab-case-class-level-name>","note":"<one-line: create|patch + why>","payload":"<COMPLETE SKILL.md incl. --- frontmatter with name + description --->"}\n' +
   "At most 3 memory items and at most 2 skill items. If nothing durable emerged, reply []. Never invent facts.\n\n" +
-  "MEMORY = who the user is, durable preferences, current project state.\n" +
-  "SKILL = how to do a CLASS of task for this user. A skill proposal must be a complete SKILL.md:\n" +
-  "  ---\\nname: <kebab-case>\\ndescription: <one sentence, <=1024 chars>\\n---\\n" +
-  "  then a body with the procedure: when to use it, the steps, and known pitfalls.\n\n" +
+  "ROUTE EACH LESSON TO THE RIGHT PLACE — this matters more than whether you propose anything:\n\n" +
+  "  A) CROSS-TASK preference about HOW YOU COMMUNICATE — output length, verbosity, tone, formatting, " +
+  "how much preamble, whether to explain yourself. These apply to EVERY task, so they must NOT go in a skill: " +
+  "a skill only loads for its own class of task, so a global rule placed there applies inconsistently — absent " +
+  "exactly when it is needed. Route these to the always-loaded profile instead: " +
+  '{"kind":"memory","type":"usr","name":"user",...} with payload = the COMPLETE updated profile body ' +
+  "(merge your change into the CURRENT PROFILE shown below — the payload REPLACES it, so never drop existing lines). " +
+  "If the preference is specific to ONE repo rather than the user in general, say so in `note` and recommend the " +
+  "user put it in that project's CLAUDE.md — do not encode a project-scoped rule in the global profile.\n\n" +
+  "  B) HOW TO DO A CLASS OF TASK — the workflow, the order of steps, the pitfalls, the commands. " +
+  "This is what a skill is for.\n\n" +
+  "  C) WHO THE USER IS / CURRENT STATE — facts, project state, decisions. Ordinary memory (fb|proj|ref).\n\n" +
   "Propose a SKILL when any of these fired:\n" +
-  "  - The user corrected your style, tone, format, verbosity, or approach. Frustration " +
-  "('stop doing X', 'don't format like that', 'just give me the answer') is a FIRST-CLASS skill signal, " +
-  "not merely a memory signal — embed the lesson so the next session starts already fixed.\n" +
-  "  - The user corrected your workflow or the order of steps. Encode it as an explicit step or a pitfall.\n" +
+  "  - The user corrected your WORKFLOW, approach, or the order of steps for a kind of task. " +
+  "Encode it as an explicit step or a pitfall in the skill governing that class.\n" +
   "  - A non-trivial technique, fix, workaround, or debugging path emerged that a future session would repeat.\n" +
-  "  - An existing skill below turned out wrong, incomplete, or outdated — patch it.\n\n" +
+  "  - An existing skill below turned out wrong, incomplete, or outdated — patch it.\n" +
+  "  - The user's frustration was about how a PARTICULAR KIND OF WORK was carried out (not about your " +
+  "general verbosity or tone — that is case A above).\n\n" +
   "Prefer the EARLIEST option that fits:\n" +
   "  1. PATCH an existing skill listed below (reuse its exact name; payload = the full updated SKILL.md). " +
   "Add a step, a pitfall, or broaden when-to-use.\n" +
@@ -101,6 +122,7 @@ const prompt =
   "  - Unresolved failures. If nothing actually worked, do NOT write the attempts up as a recommended approach; " +
   "that presents untested dead ends as guidance a future session will trust.\n\n" +
   `EXISTING SKILLS (patch these by exact name where they fit):\n${skillList}\n\n` +
+  `CURRENT PROFILE (merge into this if you propose a type:"usr" name:"user" update; the payload replaces it entirely):\n${profile || "(empty)"}\n\n` +
   (rules ? `SAVE RULES:\n${rules}\n\n` : "") +
   `RECENT TRANSCRIPT:\n${tail}`;
 

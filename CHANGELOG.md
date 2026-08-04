@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5
+
+Routing correction and an applicability bug, both found reviewing 1.2.4 before installing it.
+
+- **fix(review):** a CROSS-TASK preference about how Claude communicates — output length, verbosity, tone, formatting, amount of preamble — must NOT become a skill. A skill loads only for its own class of task, so a global rule placed there applies inconsistently and is absent exactly when it is needed. These now route to the always-loaded **profile** (`type:"usr" name:"user"`), with the current profile body supplied to the reviewer so an update MERGES instead of clobbering the rest of it. A preference specific to one repo is flagged in `note` with a recommendation to put it in that project's `CLAUDE.md`, rather than being encoded as a global rule. Skills keep what they are actually for: how to carry out a class of task — workflow, step order, pitfalls, commands.
+- **fix(stage):** memory proposals from the background review were staged with a RAW body string, but `nous_maintain apply` JSON-parses the payload into a `nous_save` spec — so **every** review-proposed memory failed at apply time with "payload is not valid JSON" and could only be discarded. Staging now builds the spec from `name`/`type`/`description`, passes an already-valid JSON payload through untouched (the condense path), and rejects with a reason anything that could not be applied. Latent since the background review was introduced; only unhit because the condense path built its JSON by hand.
+
 ## 1.2.4
 
 Closes the self-building half of procedural memory. `nous_skill` could already author, validate, version and roll back skills — but **nothing ever decided to author one**. The background review emitted only `kind:"memory"`, so skills happened solely when the user asked, and `~/.claude/skills` stayed empty in practice. Design informed by reading Nous Research's `hermes-agent` (`agent/background_review.py`).
