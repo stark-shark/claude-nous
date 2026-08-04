@@ -24906,6 +24906,29 @@ function skillsRoot(config3) {
 function skillFile(config3, name) {
   return path9.join(skillsRoot(config3), name, "SKILL.md");
 }
+function skillIndex(config3) {
+  const root = skillsRoot(config3);
+  const out = [];
+  let names = [];
+  try {
+    names = fs11.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  } catch {
+    return out;
+  }
+  for (const name of names) {
+    try {
+      const raw = fs11.readFileSync(path9.join(root, name, "SKILL.md"), "utf8");
+      const m = raw.match(/^---\n([\s\S]*?)\n---/);
+      const d = m?.[1].match(/^description:\s*(.+)$/m);
+      out.push({ name, description: (d?.[1] ?? "").replace(/^["']|["']$/g, "").trim() });
+    } catch {
+    }
+  }
+  return out;
+}
+function skillNameError(name) {
+  return validName(name);
+}
 function backupDir2(name) {
   return path9.join(nousDir(), "skill-backups", name);
 }
@@ -28109,9 +28132,39 @@ async function runCli() {
       return true;
     }
     let staged = 0;
+    const rejected = [];
     for (const it of items) {
       if (!it.note || !it.payload) continue;
       const kind = it.kind === "skill" || it.kind === "memory" ? it.kind : "memory";
+      if (kind === "skill") {
+        const name = (it.name ?? "").trim();
+        const nameErr = skillNameError(name);
+        if (nameErr) {
+          rejected.push(`${name || "(unnamed)"}: ${nameErr}`);
+          continue;
+        }
+        const vErr = validateSkill(it.payload);
+        if (vErr) {
+          rejected.push(`${name}: ${vErr}`);
+          continue;
+        }
+        const target = skillFile(config2, name);
+        let current = "";
+        try {
+          current = fs25.readFileSync(target, "utf8");
+        } catch {
+          current = "";
+        }
+        addProposal({
+          kind,
+          target,
+          note: it.note,
+          payload: it.payload,
+          baseHash: sha(current)
+        });
+        staged++;
+        continue;
+      }
       addProposal({
         kind,
         target: it.target ?? it.name ?? "(unspecified)",
@@ -28121,8 +28174,13 @@ async function runCli() {
       });
       staged++;
     }
-    process.stdout.write(`staged ${staged} proposal(s)
-`);
+    process.stdout.write(
+      `staged ${staged} proposal(s)` + (rejected.length ? `; rejected ${rejected.length}: ${rejected.join("; ")}` : "") + "\n"
+    );
+    return true;
+  }
+  if (argv.includes("--skill-index")) {
+    process.stdout.write(JSON.stringify(skillIndex(config2)) + "\n");
     return true;
   }
   if (argv.includes("--index") || argv.includes("--index-file")) {

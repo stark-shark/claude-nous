@@ -22,7 +22,7 @@ import {
 } from "./lib/memory-dir.js";
 import { handleSave } from "./tools/save.js";
 import { handleRules } from "./tools/rules.js";
-import { handleSkill } from "./tools/skill.js";
+import { handleSkill, skillFile, skillIndex, skillNameError, validateSkill } from "./tools/skill.js";
 import { handleForget } from "./tools/forget.js";
 import { handleLoad } from "./tools/load.js";
 import { handleSearch } from "./tools/search.js";
@@ -777,9 +777,45 @@ async function runCli(): Promise<boolean> {
       return true;
     }
     let staged = 0;
+    const rejected: string[] = [];
     for (const it of items) {
       if (!it.note || !it.payload) continue;
       const kind = it.kind === "skill" || it.kind === "memory" ? it.kind : "memory";
+
+      // A skill proposal needs the REAL SKILL.md path and the CURRENT content
+      // hash, or applyProposal's drift guard rejects it at apply time. Staging
+      // it with an empty hash produced proposals that could never be applied.
+      if (kind === "skill") {
+        const name = (it.name ?? "").trim();
+        const nameErr = skillNameError(name);
+        if (nameErr) {
+          rejected.push(`${name || "(unnamed)"}: ${nameErr}`);
+          continue;
+        }
+        // Validate the body now rather than staging something unapplicable.
+        const vErr = validateSkill(it.payload);
+        if (vErr) {
+          rejected.push(`${name}: ${vErr}`);
+          continue;
+        }
+        const target = skillFile(config, name);
+        let current = "";
+        try {
+          current = fs.readFileSync(target, "utf8");
+        } catch {
+          current = ""; // new skill
+        }
+        addProposal({
+          kind,
+          target,
+          note: it.note,
+          payload: it.payload,
+          baseHash: sha(current),
+        });
+        staged++;
+        continue;
+      }
+
       addProposal({
         kind,
         target: it.target ?? it.name ?? "(unspecified)",
@@ -789,7 +825,18 @@ async function runCli(): Promise<boolean> {
       });
       staged++;
     }
-    process.stdout.write(`staged ${staged} proposal(s)\n`);
+    process.stdout.write(
+      `staged ${staged} proposal(s)` +
+        (rejected.length ? `; rejected ${rejected.length}: ${rejected.join("; ")}` : "") +
+        "\n"
+    );
+    return true;
+  }
+
+  // Authored skills as JSON, so the background review can decide between
+  // patching an existing skill and creating a new one.
+  if (argv.includes("--skill-index")) {
+    process.stdout.write(JSON.stringify(skillIndex(config)) + "\n");
     return true;
   }
 

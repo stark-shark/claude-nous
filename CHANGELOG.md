@@ -1,6 +1,23 @@
 # Changelog
 
-## 1.2.3 (unreleased)
+## 1.2.4
+
+Closes the self-building half of procedural memory. `nous_skill` could already author, validate, version and roll back skills — but **nothing ever decided to author one**. The background review emitted only `kind:"memory"`, so skills happened solely when the user asked, and `~/.claude/skills` stayed empty in practice. Design informed by reading Nous Research's `hermes-agent` (`agent/background_review.py`).
+
+- **feat(review):** the background review now proposes SKILLS as well as memories, in the **same** Haiku call — no extra LLM cost. It receives the list of already-authored skills so it can PATCH an existing one rather than adding a narrow new entry per session.
+- **Signal-based, not frequency-based.** Waiting for a workflow to recur means the second occurrence goes wrong exactly like the first. A proposal fires when: the user corrected style/tone/format/verbosity/approach (frustration is a first-class skill signal, not merely a memory one), the user corrected the order of steps, a non-trivial technique or debugging path emerged, or an existing skill proved wrong. This mirrors hermes-agent, which has no repeat counter anywhere.
+- **Memory vs skill split made explicit:** memory records who the user is and the current state; a skill records how to do a CLASS of task for this user. A style correction belongs in the skill that governs the task, or the next session repeats it.
+- **Class-level naming enforced in the prompt:** never a ticket number, error string, file name, or `fix-x-today` artifact. If a name only makes sense for one session it is wrong — patch instead.
+- **Guardrails against self-inflicted constraints** (the half that matters as much as the signals): never skill-ify environment failures, negative claims about tools ("X is broken" gets cited as a refusal months after the fix), errors that resolved on retry, one-off task narratives, or approaches that never actually worked.
+- **fix(stage):** `--stage-proposals` accepted `kind:"skill"` but staged it unapplicably — bare name as the target and `sha("")` as the drift guard, so `applyProposal` would reject it at apply time. Skill proposals now resolve the real `SKILL.md` path, hash the CURRENT file content, and are validated (frontmatter + kebab-case + reserved names) at STAGING time, so a malformed proposal is rejected with a reason instead of sitting in the queue forever.
+- **feat(cli):** `--skill-index` returns authored skills with descriptions as JSON.
+- **rules:** `RULES.default.md` gains the correction-is-a-skill-signal rule, class-level naming, and the do-not-capture list.
+
+Divergence from hermes-agent, deliberately: Hermes writes skills straight to the store from its review fork. Nous keeps its **approval gate** — proposals are staged and surfaced, never auto-written. A skill steers behavior every time it loads, so it warrants a human yes.
+
+Not yet implemented (follow-ups): support files (`references/`, `templates/`, `scripts/`) under a skill — `nous_skill` writes only `SKILL.md` today; skill ownership/protection tracking (Hermes refuses to edit user-authored, pinned, or hub-installed skills); and curator-scale overlap consolidation.
+
+## 1.2.3
 
 Fixes from operating Nous on a real 390-memory / 72-session store. Every fix here is LLM-free at runtime except the summarizer change, which is explicitly designed to leave the common case at today's cost.
 

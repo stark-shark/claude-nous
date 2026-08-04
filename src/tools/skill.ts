@@ -30,11 +30,45 @@ const RESERVED = new Set(["nous", "recall"]);
 function expandHome(p: string): string {
   return p.startsWith("~") ? path.join(os.homedir(), p.slice(1).replace(/^[\\/]/, "")) : p;
 }
-function skillsRoot(config: NousConfig): string {
+export function skillsRoot(config: NousConfig): string {
   return expandHome(config.skills.dir);
 }
-function skillFile(config: NousConfig, name: string): string {
+export function skillFile(config: NousConfig, name: string): string {
   return path.join(skillsRoot(config), name, "SKILL.md");
+}
+
+// Authored skills as `name — description`, for the background review to choose
+// between PATCHING an existing skill and creating a new one. Hermes' preference
+// order only works if the reviewer can see what already exists.
+export function skillIndex(config: NousConfig): Array<{ name: string; description: string }> {
+  const root = skillsRoot(config);
+  const out: Array<{ name: string; description: string }> = [];
+  let names: string[] = [];
+  try {
+    names = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch {
+    return out;
+  }
+  for (const name of names) {
+    try {
+      const raw = fs.readFileSync(path.join(root, name, "SKILL.md"), "utf8");
+      const m = raw.match(/^---\n([\s\S]*?)\n---/);
+      const d = m?.[1].match(/^description:\s*(.+)$/m);
+      out.push({ name, description: (d?.[1] ?? "").replace(/^["']|["']$/g, "").trim() });
+    } catch {
+      /* not a skill dir */
+    }
+  }
+  return out;
+}
+
+// Name rules, exported so staging can reject a bad proposal before it reaches
+// the pending queue rather than at apply time.
+export function skillNameError(name: string): string | null {
+  return validName(name);
 }
 function backupDir(name: string): string {
   return path.join(nousDir(), "skill-backups", name);

@@ -11,6 +11,9 @@ is injected into the mid-session review so saves follow your rules.
 - A durable fact about the user, a project, or a preference emerges.
 - The user corrects you — record the correction and the why.
 - A reusable procedure emerges → consider a `nous_skill`, not just a memory.
+- A correction about HOW you work (style, format, verbosity, order of steps) is a skill signal, not only a memory one. Memory records who the user is; the skill governing that class of task has to carry the lesson, or the next session repeats the mistake.
+- Skill names describe a CLASS of work, never one session. Prefer patching an existing skill over adding a narrow new one.
+- Never turn these into skills: environment failures ("command not found", missing credentials), negative claims about tools ("X is broken" — it gets cited as a refusal long after the fix), errors that resolved on retry, or approaches that never actually worked.
 
 ## Never save
 
