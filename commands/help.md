@@ -107,6 +107,14 @@ The store lives under `~/.claude`, which nothing backs up by default. `/nous:bac
 /nous:backup D:\Backups\nous    # or name a path directly
 ```
 
+**⚠️ Quote the path if it contains a space** — and `%OneDrive%` often does (company-name folders like `OneDrive - Acme, Inc`):
+
+```
+✅  /nous:backup "D:\My Backups\nous"
+✅  /nous:backup "%OneDrive%\Backups\nous"
+❌  /nous:backup D:\My Backups\nous
+```
+
 Each run writes `<dest>/nous-YYYY-MM-DD_HHMMSS/` with two layers: `memories.json` (restorable via `nous_import`) and plain `.md` copies of every memory (readable with no plugin at all). `RULES.md` is always included; `nous.db` only if you opt into `backup.includeSessions`.
 
 After the first run it offers to make backups automatic — firing from `SessionEnd` whenever `backup.minIntervalHours` has elapsed (default 12h), pruned to the newest `backup.keep` (default 14). Only enabled if you say yes. Full `backup.*` settings in `nous.config.reference.md`.

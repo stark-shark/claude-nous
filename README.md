@@ -145,6 +145,20 @@ Run with no argument, it **asks you where to write backups and waits for your an
 
 A synced folder is a common choice because it gets the store off the machine — `%OneDrive%\Backups\nous` on Windows, `~/Dropbox/nous` on macOS/Linux — but a local folder or external drive works just as well if you'd rather not use cloud sync. `~`, `%VAR%`, and `$VAR` are all expanded, so a portable form like `%OneDrive%/...` survives a machine change better than a hardcoded absolute path.
 
+#### ⚠️ Quote the path if it contains a space
+
+**Wrap the destination in quotes whenever it contains a space.** This is more common than it looks — `%OneDrive%` itself often expands to a company-name folder with a space in it (`OneDrive - Acme, Inc`), and a plain `C:\Users\<you>\...` path is also frequently one on Windows.
+
+```
+✅  /nous:backup "D:\My Backups\nous"
+✅  /nous:backup "%OneDrive%\Backups\nous"
+✅  /nous:backup "C:\Users\Jane Smith\OneDrive - Acme, Inc\nous"
+
+❌  /nous:backup D:\My Backups\nous
+```
+
+The last one is unquoted with a space in `My Backups`. As of v1.2.8 the destination is still recovered correctly even when unquoted — `--dest` rejoins the split path behind the scenes — but **quoting is still the reliable habit**: it's what every other path-taking flag in Nous expects, and it removes any doubt about where the backup landed. Always check the path Nous echoes back before it writes.
+
 Each run writes a timestamped folder — `<dest>/nous-YYYY-MM-DD_HHMMSS/` — with two deliberately redundant layers, so a restore never depends on the plugin still working or the export format being stable:
 
 - **`memories.json`** — the portable export, restorable with `nous_import` (which never overwrites existing files, so restoring into a populated store is additive)
