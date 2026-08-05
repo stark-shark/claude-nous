@@ -17,6 +17,7 @@ The store lives under `~/.claude`, which nothing backs up by default — a reins
 
 3. Run it:
    `node "$CLAUDE_PLUGIN_ROOT/dist/index.js" --backup --dest "<path>"`
+   Always quote `<path>` — but even if a quote is dropped somewhere, `--dest` rejoins every token up to the next flag, so a path containing spaces (a OneDrive folder shared with a company name, for instance) still resolves correctly rather than silently truncating.
    Report what landed: memory count, file count, size, and anything pruned.
 
    Each run writes `<dest>/nous-YYYY-MM-DD_HHMMSS/` containing:

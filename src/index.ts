@@ -13,6 +13,7 @@ const VERSION: string =
   typeof __NOUS_VERSION__ === "string" ? __NOUS_VERSION__ : "0.0.0-dev";
 
 import { loadConfig } from "./lib/config.js";
+import { argVal as cliArgVal, argValRest as cliArgValRest } from "./lib/cli-args.js";
 import {
   getCurrentProjectHash,
   ensureMemoryDir,
@@ -701,8 +702,10 @@ function formatProposalBlock(pend: Proposal[], heading: string): string {
 }
 
 function argVal(flag: string): string | undefined {
-  const i = process.argv.indexOf(flag);
-  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : undefined;
+  return cliArgVal(process.argv, flag);
+}
+function argValRest(flag: string): string | undefined {
+  return cliArgValRest(process.argv, flag);
 }
 
 async function readStdin(): Promise<string> {
@@ -914,7 +917,7 @@ async function runCli(): Promise<boolean> {
   // stays silent when nothing is owed, so it can run on every SessionEnd.
   if (argv.includes("--backup") || argv.includes("--backup-if-due")) {
     const auto = argv.includes("--backup-if-due");
-    const destOverride = argVal("--dest");
+    const destOverride = argValRest("--dest");
     if (auto) {
       if (!config.backup.onSessionEnd) return true;
       if (!backupDue(config, Date.now())) return true;

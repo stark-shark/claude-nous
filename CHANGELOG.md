@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.8
+
+- **fix(cli):** `--dest` now recovers the full path even when the caller forgot to quote it. A filesystem path is the one CLI value a dropped shell quote silently corrupts: unquoted, the shell splits `C:\OneDrive - My Company\nous` into several argv tokens *before Node ever sees them*, and the plain argument reader used everywhere else takes only the first token — silently writing the backup to the wrong place with no error. `%OneDrive%` resolves to a space-containing path on real machines (`OneDrive - <Company>, Inc`), so this was not hypothetical. `--dest` now rejoins every token up to the next recognized flag, so it recovers the intended path whether or not the caller quoted it. `argVal`/`argValRest` extracted to `src/lib/cli-args.ts` so the rejoin logic is directly unit-testable rather than only reachable through full CLI dispatch.
+
 ## 1.2.7
 
 Two queue-management bugs found by inspecting a real pending queue: 7 proposals for 3 memories, and no way to reject any of them.

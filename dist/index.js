@@ -23413,6 +23413,50 @@ function loadConfig(configPath) {
   };
 }
 
+// src/lib/cli-args.ts
+var KNOWN_FLAGS = /* @__PURE__ */ new Set([
+  "--backup",
+  "--backup-if-due",
+  "--boot",
+  "--chunk",
+  "--db-stats",
+  "--dest",
+  "--dismiss",
+  "--index",
+  "--index-file",
+  "--migrate",
+  "--onboard-state",
+  "--over-cap",
+  "--pending",
+  "--pending-notice",
+  "--preturn",
+  "--proposals",
+  "--reduce-prompt",
+  "--retention",
+  "--scan",
+  "--seed-rules",
+  "--session-context",
+  "--skill-index",
+  "--stage-proposals",
+  "--summarize",
+  "--summarize-chunks",
+  "--summarize-prompt"
+]);
+function argVal(argv, flag) {
+  const i = argv.indexOf(flag);
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : void 0;
+}
+function argValRest(argv, flag) {
+  const i = argv.indexOf(flag);
+  if (i < 0 || i + 1 >= argv.length) return void 0;
+  const rest = [];
+  for (let j = i + 1; j < argv.length; j++) {
+    if (KNOWN_FLAGS.has(argv[j])) break;
+    rest.push(argv[j]);
+  }
+  return rest.length ? rest.join(" ") : void 0;
+}
+
 // src/lib/memory-dir.ts
 import * as fs2 from "node:fs";
 import * as path from "node:path";
@@ -28216,9 +28260,11 @@ function formatProposalBlock(pend, heading) {
   return `**${heading}:** background review staged proposals \u2014 apply or dismiss each:
 ` + pend.map((p) => `- [${p.kind}] ${p.id} \u2014 ${p.note} \u2192 apply with ${applyToolFor(p.kind)}`).join("\n");
 }
-function argVal(flag) {
-  const i = process.argv.indexOf(flag);
-  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : void 0;
+function argVal2(flag) {
+  return argVal(process.argv, flag);
+}
+function argValRest2(flag) {
+  return argValRest(process.argv, flag);
 }
 async function readStdin() {
   try {
@@ -28375,7 +28421,7 @@ async function runCli() {
   }
   if (argv.includes("--backup") || argv.includes("--backup-if-due")) {
     const auto = argv.includes("--backup-if-due");
-    const destOverride = argVal("--dest");
+    const destOverride = argValRest2("--dest");
     if (auto) {
       if (!config2.backup.onSessionEnd) return true;
       if (!backupDue(config2, Date.now())) return true;
@@ -28405,7 +28451,7 @@ async function runCli() {
     return true;
   }
   if (argv.includes("--dismiss")) {
-    const target = argVal("--dismiss");
+    const target = argVal2("--dismiss");
     if (!target) {
       process.stdout.write("--dismiss requires a proposal id (or 'all')\n");
       return true;
@@ -28434,7 +28480,7 @@ async function runCli() {
       process.stdout.write("node:sqlite unavailable \u2014 cold tier disabled.\n");
       return true;
     }
-    const file2 = argVal("--index-file");
+    const file2 = argVal2("--index-file");
     if (file2) {
       const r = indexFile(db, file2, redactOpts());
       process.stdout.write(r ? `indexed ${r.inserted} msg (${r.sessionId}) turns=${r.turns}
@@ -28468,7 +28514,7 @@ async function runCli() {
     if (!db) return true;
     const prompt = (await readStdin()).trim();
     if (prompt.length < config2.preturn.minPromptChars) return true;
-    const exclude = argVal("--preturn") ?? "";
+    const exclude = argVal2("--preturn") ?? "";
     process.stdout.write(preturnRecall(db, config2, prompt, exclude));
     return true;
   }
@@ -28550,16 +28596,16 @@ async function runCli() {
   }
   if (argv.includes("--summarize-chunks")) {
     const db = getDb();
-    const sid = argVal("--summarize-chunks");
+    const sid = argVal2("--summarize-chunks");
     if (!db || !sid) return true;
     process.stdout.write(String(buildTranscriptChunks(db, sid, config2).length) + "\n");
     return true;
   }
   if (argv.includes("--summarize-prompt")) {
     const db = getDb();
-    const sid = argVal("--summarize-prompt");
+    const sid = argVal2("--summarize-prompt");
     if (!db || !sid) return true;
-    const chunkArg = argVal("--chunk");
+    const chunkArg = argVal2("--chunk");
     if (chunkArg !== void 0) {
       const chunks = buildTranscriptChunks(db, sid, config2);
       const i = Number(chunkArg);
@@ -28579,7 +28625,7 @@ async function runCli() {
   }
   if (argv.includes("--summarize")) {
     const db = getDb();
-    const sid = argVal("--summarize");
+    const sid = argVal2("--summarize");
     if (!db || !sid) return true;
     const raw = await readStdin();
     const parsed = parseSummary(raw);
