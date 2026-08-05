@@ -98,6 +98,23 @@ A copy of this cheatsheet is also written to `~/.claude/projects/<project-hash>/
 
 ---
 
+## Backup
+
+The store lives under `~/.claude`, which nothing backs up by default. `/nous:backup` writes a rotating, timestamped set of backups to a destination **you** choose — it asks and waits rather than picking one for you.
+
+```
+/nous:backup                    # asks where, waits for your answer
+/nous:backup D:\Backups\nous    # or name a path directly
+```
+
+Each run writes `<dest>/nous-YYYY-MM-DD_HHMMSS/` with two layers: `memories.json` (restorable via `nous_import`) and plain `.md` copies of every memory (readable with no plugin at all). `RULES.md` is always included; `nous.db` only if you opt into `backup.includeSessions`.
+
+After the first run it offers to make backups automatic — firing from `SessionEnd` whenever `backup.minIntervalHours` has elapsed (default 12h), pruned to the newest `backup.keep` (default 14). Only enabled if you say yes. Full `backup.*` settings in `nous.config.reference.md`.
+
+This is a different job from `nous_export`/`nous_import` above, which write a single one-off JSON file wherever you point them.
+
+---
+
 ## Memory File Format (v0.5.0+)
 
 ```yaml

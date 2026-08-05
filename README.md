@@ -52,6 +52,8 @@ All of it is config-driven — see `nous.config.reference.md`. Set `caps.*` to `
 | `nous_export` | Export memories to a JSON backup |
 | `nous_import` | Restore memories from a JSON backup |
 
+`/nous:backup` (see [Backup](#backup) below) manages a rotating set of backups at a fixed destination — a different job from the one-off `nous_export`/`nous_import` pair above.
+
 ## Installation
 
 Prerequisite: Node.js on PATH. **Node ≥22.5** enables the SQLite cold tier (the recall ladder); on older Node the cold tier degrades to a dependency-free brute scan and everything else works unchanged. The bundled `dist/index.js` has no other runtime dependencies.
@@ -126,6 +128,34 @@ Then point the marketplace at the local directory instead of GitHub:
 /plugin install nous@nous
 /reload-plugins
 ```
+
+## Backup
+
+The memory store lives under `~/.claude`, which nothing backs up by default — a reinstall, a profile reset, or a lost machine takes months of accumulated memory with it.
+
+```
+/nous:backup
+```
+
+Run with no argument, it **asks you where to write backups and waits for your answer** — it never picks a destination on its own, and never runs until you've named one. Give it a path directly to skip the question:
+
+```
+/nous:backup D:\Backups\nous
+```
+
+A synced folder is a common choice because it gets the store off the machine — `%OneDrive%\Backups\nous` on Windows, `~/Dropbox/nous` on macOS/Linux — but a local folder or external drive works just as well if you'd rather not use cloud sync. `~`, `%VAR%`, and `$VAR` are all expanded, so a portable form like `%OneDrive%/...` survives a machine change better than a hardcoded absolute path.
+
+Each run writes a timestamped folder — `<dest>/nous-YYYY-MM-DD_HHMMSS/` — with two deliberately redundant layers, so a restore never depends on the plugin still working or the export format being stable:
+
+- **`memories.json`** — the portable export, restorable with `nous_import` (which never overwrites existing files, so restoring into a populated store is additive)
+- **`files/<project-hash>/`** — plain `.md` copies of every memory, including `MEMORY.md` and `MEMORY_ARCHIVE.md`, readable with nothing but a text editor
+- **`RULES.md`**, and **`nous.db`** (the cold-tier session index) only when you opt in — it reaches tens of MB and grows every session, so it's not copied by default
+
+After the first run, the command offers to make it automatic — only if you say yes. Once enabled, a backup fires from the `SessionEnd` hook whenever `backup.minIntervalHours` (default 12) has elapsed, so a short session doesn't rewrite a synced folder every time. It's silent when nothing is owed. Old backups beyond `backup.keep` (default 14) are pruned automatically.
+
+Backups are never written into a git working tree — memories can contain tokens and internal detail, and the command will say so and suggest another location if the path you name looks like a repo.
+
+See `nous.config.reference.md` for the full `backup.*` settings.
 
 ## Configuration
 
