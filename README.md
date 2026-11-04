@@ -1,7 +1,5 @@
 # Nous
 
-[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/stark_shark)
-
 A local-first memory system for Claude Code that answers the three questions every memory system must — **storage**, **injection**, and **recall** — entirely on your existing Claude plan, with no external server, VPS, or second subscription. It's just files and a local SQLite DB you own and can port anywhere.
 
 > **v1.0 — renamed from Recall to Nous.** Upgrading? See [Migrating from Recall](#migrating-from-recall). Your data copies over automatically on first run.
@@ -70,19 +68,6 @@ That's it. The plugin self-registers its MCP server and hooks — no `~/.claude/
 
 Verify with `/plugin` (Nous should show enabled), `/mcp` (the `nous` server should show connected), and `/nous:help`.
 
-### Migrating from Recall
-
-Nous is the renamed successor to the Recall plugin. Remove the old one and install Nous:
-
-```
-/plugin uninstall recall@recall
-/plugin marketplace remove recall
-/plugin marketplace add stark-shark/claude-nous
-/plugin install nous@nous
-/reload-plugins
-```
-
-On first run Nous **copies** your data from `~/.claude/recall` to `~/.claude/nous` (global `user.md`, per-project state, config → `nous.config.jsonc`) — non-destructively, so the old dir is left intact until you delete it. Per-project memories under `~/.claude/projects/<hash>/memory/` don't move and keep working (the `metadata.recall.*` header is still read; new saves write `metadata.nous.*`).
 
 ### Upgrade
 
