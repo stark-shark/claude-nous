@@ -253,9 +253,3 @@ The MCP server entry is `src/index.ts`. The bundle is stamped with the version f
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
-## Support
-
-If you find Nous useful, consider supporting development:
-
-[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/stark_shark)
