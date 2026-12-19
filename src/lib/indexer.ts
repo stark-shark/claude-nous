@@ -4,6 +4,9 @@ import { type Db, setMeta } from "./db.js";
 import { extractText } from "./sessions.js";
 import { redact } from "./redact.js";
 
+// Claude Code names a project dir after its cwd with separators -> '-'.
+export const HEADLESS_DIR_SUFFIX = "-nous-headless";
+
 // Incremental ingest of Claude Code session transcripts into the Nous DB.
 //
 // Claude Code writes one JSONL file per session under
@@ -293,6 +296,8 @@ export function indexAll(
   }
   const touchedSessions = new Set<string>();
   for (const proj of projectDirs) {
+    // Nous's own headless summarizer/review calls (hooks/lib.mjs HEADLESS_DIR).
+    if (proj.endsWith(HEADLESS_DIR_SUFFIX)) continue;
     const dir = path.join(projectsRoot, proj);
     let files: string[];
     try {

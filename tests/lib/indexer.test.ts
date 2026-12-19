@@ -108,4 +108,14 @@ d("indexer", () => {
     expect(r.filesIngested).toBe(2);
     expect(r.sessions).toBe(2);
   });
+
+  it("indexAll skips Nous's own headless summarizer/review transcripts", () => {
+    write("real", line("user", "real work", "2026-07-01T10:00:00Z"));
+    const headless = path.join(projectsRoot, "-private-var-folders-T-nous-headless");
+    fs.mkdirSync(headless, { recursive: true });
+    fs.writeFileSync(path.join(headless, "child.jsonl"), line("user", "You are summarizing...", "2026-07-01T10:00:00Z"));
+    const r = indexAll(db, projectsRoot);
+    expect(r.filesIngested).toBe(1);
+    expect(db.raw.prepare("SELECT 1 FROM sessions WHERE session_id='child'").get()).toBeUndefined();
+  });
 });
