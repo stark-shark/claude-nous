@@ -15,6 +15,9 @@ import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Headless summarizer/review child (see lib.mjs CHILD_ENV): no boot, no injection.
+if (process.env.NOUS_CHILD === "1") process.exit(0);
+
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(SCRIPT_DIR, "..");
 const SKILL_PATH = resolve(PLUGIN_ROOT, "skills", "nous", "SKILL.md");
